@@ -13,8 +13,10 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Free AI Assistant for Every Team | HubSpot Breeze Assistant",
-  description: "Breeze Assistant is HubSpot's free AI for every team. Get answers to questions, create personalized content, and build agents — all from your CRM data.",
+  title: "Marketing AI — Multi-app marketing operations",
+  description:
+    "Marketing AI unifies intent signals, visual trigger journeys and brand-voice drafting across every site and app, with server-enforced guardrails and delivery.",
+  applicationName: "Marketing AI",
 };
 
 export default function RootLayout({

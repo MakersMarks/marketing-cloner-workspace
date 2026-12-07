@@ -1,0 +1,242 @@
+# Marketing AI — implementation plan
+
+Status: implemented (v1)
+Owner: engineering
+Last updated: 2026-12-07
+
+## 1. Objective
+
+Turn the existing interactive prototype into a working, self-hosted marketing platform with
+four real loops:
+
+1. Capture intent signals across multiple sites/apps and keep one contact record.
+2. Run event-driven journeys with waits, rules, branches, sends and human review.
+3. Generate governed marketing copy from a stored brand voice and knowledge base.
+4. Enforce usage budgets, review rules and a durable audit trail.
+
+The product is named **Marketing AI**. No third-party product names appear in the product UI.
+
+## 2. Research summary
+
+The three reference platforms are not open source. Their exact source is not public; the
+following is drawn from engineering blogs, developer documentation, API references, help
+centres and job descriptions, and is used as a pattern library rather than copied code.
+
+### 2.1 CRM + agents
+
+- Backend services are predominantly Java; agents live inside the same services and use
+  existing RPCs as tools.
+- A shared agent harness provides model-agnostic transcripts, tool search, "skills" packaged
+  as markdown with tool metadata, a virtual filesystem of CRM context, and durable
+  conversation checkpoints so an agent can pause for human approval and resume.
+- Context is split into a foundation layer (company, ICP, brand voice) plus per-agent context.
+- Actions are permissioned; reads and writes are distinct; every write is audited.
+- An MCP server exposes CRM tools to external assistants with OAuth and per-user permissions.
+
+**What we implement:** a practical subset — a model-agnostic generation adapter, a stored
+context layer (voice, knowledge, guardrails), server-side permission scoping by account and
+workspace, human approval checkpoints, and an audited action log. A full agent harness with
+skills/tool search is out of scope for v1 and documented as a later milestone.
+
+### 2.2 Marketing automation
+
+- Legacy PHP/Laravel monolith plus Python and Java services; React/Ember front ends.
+- MySQL/Aurora as the transactional store (one schema per customer at very large scale),
+  Redis, SQS/Kinesis, Kubernetes.
+- Automation is event-driven: site tracking, custom events, purchases, tags and deal changes
+  act as triggers. Webhooks are outbound; inbound data arrives through APIs/forms.
+- Split actions: conditional multi-branch, percentage split tests, "split until" rules.
+- Predictive sending queues a send to the contact's best historical open window, with a 10%
+  exploration slice to keep learning.
+- Journeys have wait steps, goals, if/else branches, tags/field updates and channel actions.
+
+**What we implement:** an event ingestion API, a durable enrollment/step engine with waits,
+rules, branches, sends and goals, an outbox with a provider adapter, and a per-contact
+"best hour" heuristic for simulated send-time selection. True at-scale queues and exploration
+testing are deferred.
+
+### 2.3 Brand content platform
+
+- Model-agnostic "AI engine" routes each use case to a suitable model; it is not a raw
+  passthrough to one vendor.
+- A context layer stores brand voice, audiences, style guide, product facts and knowledge.
+  Generation is grounded in that context and checked against it.
+- Knowledge connectors keep context fresh; agents map to pipeline stages (plan, create,
+  adapt, activate, measure).
+- MCP exposes brand voices, audiences, knowledge search and generation tools to external agents.
+- Governance: roles, scoped API tokens, audit logs, review flags for off-brand language.
+
+**What we implement:** a stored voice profile and knowledge base, an OpenAI-compatible model
+adapter with a deterministic local fallback, server-side brand/claim checks, draft approval,
+repurposing, and per-account generation usage metering. Image generation, localization and
+external MCP are later milestones.
+
+## 3. Target architecture
+
+Modular monolith on the existing Next.js 16 / React 19 stack.
+
+```
+Browser ── React client (one authenticated app shell)
+   │  fetch (same-origin, session cookie)
+   ▼
+Next.js route handlers (auth, bootstrap, domain actions, inbound events, cron)
+   │
+   ├── domain services: workflow engine, AI drafts, guardrails, analytics, email
+   ├── SQLite (node:sqlite, WAL) — accounts, users, workspaces, contacts, events,
+   │   journeys, steps, enrollments, messages, drafts, reviews, usage, audit
+   └── providers: OpenAI-compatible API (optional), Resend (optional), local fallbacks
+```
+
+Decisions:
+
+- **SQLite via `node:sqlite`** keeps the app dependency-free and genuinely persistent for
+  self-hosting. The data layer is isolated so it can move to Postgres/D1 later.
+- **Modular monolith** over microservices: the workload and team size do not justify
+  distributed infrastructure. Queue semantics are modelled with due timestamps.
+- **No fake integrations.** If `AI_API_KEY` or `EMAIL_API_KEY` is absent, the app labels the
+  local generator/outbox clearly and still completes the workflow. Adding a key switches to
+  the real provider without code changes.
+- **In-process ticker** (`instrumentation.ts`) plus `POST /api/cron/tick` for an external
+  scheduler. The client also pings the tick endpoint while open so waits advance in preview.
+
+## 4. Data model
+
+| Table | Purpose |
+|---|---|
+| `accounts` | Tenant boundary |
+| `users` | Email/password accounts, scrypt hashes |
+| `sessions` | HttpOnly cookie sessions |
+| `workspaces` | One per site/app, accent, API key, agent cap |
+| `contacts` | Unified record, intent, stage, enrichment, owner, value |
+| `events` | Raw behavioural signals, page/product/app events |
+| `journeys` | Name, trigger event, status, goal |
+| `journey_steps` | Tree: parent, branch label, order, type, config JSON |
+| `enrollments` | Contact in journey, next step, due time, status, branch return |
+| `messages` | Outbox and sent messages, channel, provider, status |
+| `drafts` | Generated copy, checks, approval, assets |
+| `voice_profiles` | Tones, banned phrases, reading level |
+| `knowledge` | Approved context entries used in prompts |
+| `review_items` | Human checkpoints linked to a draft or enrollment |
+| `agent_tasks` | Background task cards and run status |
+| `rules` | Guardrail toggles |
+| `guardrail_settings` | Budget cap, pause threshold, pause switch |
+| `usage_ledger` | Credit spend per account/workspace |
+| `audit_log` | Durable action trail |
+
+Every row carries `account_id` (directly or through its parent). All reads and writes are
+scoped by the session's account.
+
+## 5. Workflow semantics
+
+An enrollment stores the **next** step to execute, a due timestamp, and an optional branch
+return step.
+
+- **trigger** — not executed; entry point and event key.
+- **wait** — sets `next_run_at = now + hours` (test runs use seconds).
+- **rule** — evaluates a contact field; false exits the enrollment.
+- **branch** — evaluates a condition and moves into the first child of the matching label.
+  When a branch path ends, the engine resumes at the step after the branch.
+- **send** — writes a message; calls the email adapter (outbox or Resend); continues.
+- **agent** — performs a defined action (enrich, draft, summarise), spends credits, continues.
+- **review** — creates a review item and parks the enrollment as `awaiting_review`; approval
+  resumes it, "request changes" exits it.
+- **goal** — completes the enrollment.
+
+The engine processes a bounded number of steps per enrollment per tick, records failures on
+the enrollment, and is safe to run concurrently because it updates with status guards.
+
+## 6. AI layer
+
+- `AI_API_KEY`, `AI_BASE_URL` (OpenAI-compatible) and `AI_MODEL` configure the provider.
+- Without a key, a deterministic local generator produces channel/tone-aware copy from the
+  brief and stored knowledge. The UI shows which provider produced the draft.
+- The prompt includes voice tones, banned phrases, reading level and up to five knowledge
+  entries; the response must be JSON with subject, paragraphs and CTA.
+- Server-side checks always run after generation: banned phrasing, unsourced numeric claims,
+  reading level, voice match, human checkpoint.
+- Draft generation costs 6 credits; repurposing costs 6 credits. Spend is enforced by the
+  guardrail service before work starts.
+
+## 7. Delivery and integrations
+
+- `POST /api/v1/events` accepts `{ email, name, type, label, value, properties }` with a
+  per-workspace bearer key. It upserts a contact, records the event, updates intent and
+  auto-enrolls matching live journeys.
+- `EMAIL_API_KEY` enables the Resend adapter; otherwise messages are written to a labelled
+  local outbox. `EMAIL_FROM` sets the sender.
+- API keys are generated per workspace and can be rotated from the Guardrails screen.
+- A CSV usage export is available from Guardrails.
+
+## 8. Security and tenancy
+
+- Passwords: scrypt with per-user salt, constant-time comparison.
+- Sessions: 32-byte random tokens, HttpOnly, SameSite=Lax, Secure in production, 30 days.
+- Mutations require a same-origin `Origin` header when authenticated by cookie.
+- External API uses hashed API keys? v1 stores the key to allow display; rotation supported.
+- Every mutation is authorised against the session account, not a client-supplied account id.
+- Inputs are validated and clamped (intent 0–100, credits, limits, enum values).
+- No provider key ever reaches the browser; only provider names are exposed.
+
+## 9. UI changes
+
+- `/` becomes the authenticated product. `/login` and `/signup` are added. `/hub` redirects.
+- Branding becomes **Marketing AI**; the wordmark, metadata, login screen and footer change.
+- The shell loads a server-rendered bootstrap payload and refreshes it after each action.
+- Overview: real KPIs, agent runs, review decisions, intent feed.
+- Signals: real contacts, enrichment, enrollment, draft outreach.
+- Journeys: real status changes, test runs, step editing, step creation.
+- Studio: server drafts, voice persistence, knowledge entries, approval, repurposing.
+- Guardrails: persisted settings, caps, rules, audit, API keys, provider status, CSV export.
+
+## 10. Milestones and acceptance
+
+1. **M1 — Foundation:** schema, seed, auth, session, bootstrap, login/signup. App loads real
+   data for the demo account and new signups get their own seeded workspace.
+2. **M2 — Core loops:** enrich, enroll, journey tick, messages, reviews, credits, audit.
+3. **M3 — Content:** provider adapter, local fallback, checks, persistence, approval,
+   repurpose, knowledge/voice editing.
+4. **M4 — Operations:** event API, API keys, caps/rules persistence, CSV export, ticker,
+   cron endpoint, tests, docs.
+
+Acceptance for v1: a new user can sign in, switch workspaces, ingest an event for a contact,
+enrol them in a live journey, watch a message appear in the outbox after its wait, approve a
+review to resume the enrollment, generate and approve an on-brand draft, toggle a guardrail,
+and see all of it persisted after a server restart.
+
+## 11. Configuration
+
+```
+DATABASE_PATH=.data/marketing-ai.db
+SESSION_COOKIE=marketing_ai_session
+AI_API_KEY=            # optional, OpenAI-compatible
+AI_BASE_URL=https://api.openai.com/v1
+AI_MODEL=gpt-4o-mini
+EMAIL_API_KEY=         # optional, Resend
+EMAIL_FROM=Marketing AI <hello@example.com>
+CRON_SECRET=           # optional, protects /api/cron/tick
+```
+
+## 12. Verification (December 2026)
+
+Run against the production build on Node 24:
+
+- `npm run lint`, `npm run typecheck`, `npm run build` all pass.
+- Unauthenticated `/` redirects to `/login`; demo login (`maya@marketing.ai` / `demo1234`)
+  renders the dashboard from server data.
+- Draft generation, agent task execution, review approval and credit accounting persist in
+  SQLite; the win-back agent run charged only its task cost.
+- `POST /api/v1/events` upserts a contact, records the signal and returns `401` for a bad key;
+  CORS preflight returns `204`.
+- Signup creates an isolated account with its own seeded workspaces and no demo contacts;
+  unauthenticated bootstrap returns `401`; a foreign origin on `/api/actions` returns `403`.
+- Journey test runs use simulated delivery and never call the email provider.
+
+Not verified in this environment: a live model provider, Resend delivery, and browser-level
+interaction. Both provider adapters are selected only by environment variables.
+
+## 13. Explicitly out of scope for v1
+
+Visual drag-and-drop canvas, real-time collaborative editing, Postgres/queue-backed workers,
+OAuth/SSO, roles beyond owner, localization, image generation, external MCP server, A/B
+experiment statistics, deliverability tooling, and landing-page/form builders. The schema and
+service boundaries leave room for each.

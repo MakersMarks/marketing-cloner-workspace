@@ -1,0 +1,114 @@
+.hub-root {
+  background-color: #050806;
+  background-image:
+    radial-gradient(900px 480px at 84% -10%, rgba(52, 245, 165, 0.1), transparent 62%),
+    radial-gradient(720px 420px at 4% 0%, rgba(16, 185, 129, 0.07), transparent 58%);
+  color: #e6f2ec;
+}
+
+.hub-grid {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(110, 231, 183, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(110, 231, 183, 0.045) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 0%, black, transparent 80%);
+}
+
+.hub-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(52, 245, 165, 0.28) transparent;
+}
+
+.hub-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.hub-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(52, 245, 165, 0.28);
+}
+
+.hub-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.hub-select option {
+  background: #0b100e;
+  color: #e6f2ec;
+}
+
+.hub-range {
+  accent-color: #34f5a5;
+}
+
+.hub-table tbody tr {
+  transition: background-color 0.15s ease;
+}
+
+.hub-table tbody tr:hover {
+  background: rgba(52, 245, 165, 0.04);
+}
+
+.hub-connector {
+  position: relative;
+  width: 1px;
+  height: 22px;
+  margin-inline: auto;
+  background: linear-gradient(to bottom, rgba(52, 245, 165, 0.5), rgba(52, 245, 165, 0.12));
+}
+
+.hub-connector::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  transform: translateX(-50%) rotate(45deg);
+  border-right: 1px solid rgba(52, 245, 165, 0.55);
+  border-bottom: 1px solid rgba(52, 245, 165, 0.55);
+}
+
+.hub-branch::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 25%;
+  right: 25%;
+  height: 1px;
+  background: rgba(52, 245, 165, 0.28);
+}
+
+.hub-pulse {
+  animation: hub-pulse 2.6s ease-in-out infinite;
+}
+
+@keyframes hub-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+.hub-stamp {
+  border: 1px dashed rgba(52, 245, 165, 0.45);
+  color: #7ff7c3;
+  letter-spacing: 0.16em;
+  transform: rotate(-2deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hub-pulse {
+    animation: none;
+  }
+}

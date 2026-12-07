@@ -1,0 +1,554 @@
+import { all, one } from "./db";
+import type { SessionUser } from "./auth";
+import { money, relativeTime } from "@/lib/format";
+import type {
+  AgentTask,
+  Analytics,
+  AuditEntry,
+  Bootstrap,
+  Contact,
+  ContactStage,
+  Draft,
+  DraftCheck,
+  FlowNode,
+  FlowNodeType,
+  Journey,
+  JourneyStatus,
+  KnowledgeItem,
+  MessageRecord,
+  ReviewItem,
+  RuleCheck,
+  StepConfig,
+  VoiceProfile,
+  Workspace,
+} from "@/lib/types";
+
+const DAY = 24 * 60 * 60 * 1000;
+
+type WorkspaceRow = {
+  id: string;
+  name: string;
+  kind: string;
+  initials: string;
+  accent: string;
+  api_key: string;
+};
+
+type ContactRow = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  email: string;
+  company: string;
+  role: string;
+  signal: string;
+  intent: number;
+  stage: string;
+  enriched: number;
+  owner: string;
+  value_cents: number;
+  fit: number;
+  region: string;
+  tags_json: string;
+  created_at: string;
+};
+
+type EventRow = { contact_id: string; label: string; occurred_at: string };
+
+type JourneyRow = {
+  id: string;
+  workspace_id: string;
+  name: string;
+  status: string;
+  goal: string;
+};
+
+type StepRow = {
+  id: string;
+  journey_id: string;
+  parent_id: string | null;
+  branch_label: string | null;
+  sort: number;
+  type: string;
+  title: string;
+  detail: string;
+  meta: string | null;
+  config_json: string;
+};
+
+type DraftRow = {
+  id: string;
+  workspace_id: string;
+  channel: string;
+  tone: string;
+  brief: string;
+  subject: string;
+  paragraphs_json: string;
+  cta: string;
+  status: string;
+  checks_json: string;
+  provider: string;
+  credits: number;
+  assets_json: string | null;
+  approved_by: string | null;
+  created_at: string;
+};
+
+function parseJson<T>(value: string | null, fallback: T): T {
+  if (!value) return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function dayKey(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+export function getBootstrap(user: SessionUser): Bootstrap {
+  const { accountId } = user;
+  const now = Date.now();
+
+  const workspaceRows = all<WorkspaceRow>(
+    `SELECT id, name, kind, initials, accent, api_key
+     FROM workspaces WHERE account_id = ? ORDER BY created_at ASC`,
+    [accountId],
+  );
+  const workspaces: Workspace[] = workspaceRows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    initials: row.initials,
+    accent: row.accent,
+    apiKey: row.api_key,
+  }));
+  const workspaceIds = new Set(workspaces.map((workspace) => workspace.id));
+
+  const contactRows = all<ContactRow>(
+    `SELECT id, workspace_id, name, email, company, role, signal, intent, stage, enriched,
+            owner, value_cents, fit, region, tags_json, created_at
+     FROM contacts WHERE account_id = ? ORDER BY created_at DESC`,
+    [accountId],
+  );
+  const events = all<EventRow>(
+    `SELECT contact_id, label, occurred_at FROM events
+     WHERE account_id = ? ORDER BY occurred_at DESC`,
+    [accountId],
+  );
+  const eventsByContact = new Map<string, EventRow[]>();
+  for (const event of events) {
+    const list = eventsByContact.get(event.contact_id) ?? [];
+    if (list.length < 4) list.push(event);
+    eventsByContact.set(event.contact_id, list);
+  }
+
+  const contacts: Contact[] = contactRows
+    .filter((row) => workspaceIds.has(row.workspace_id))
+    .map((row) => ({
+      id: row.id,
+      workspaceId: row.workspace_id,
+      name: row.name,
+      email: row.email,
+      company: row.company,
+      role: row.role,
+      signal: row.signal,
+      intent: row.intent,
+      stage: row.stage as ContactStage,
+      enriched: Boolean(row.enriched),
+      owner: row.owner,
+      value: money(row.value_cents / 100),
+      customerValue: row.value_cents / 100,
+      firstSeen: relativeTime(row.created_at, now),
+      fit: row.fit,
+      region: row.region,
+      tags: parseJson<string[]>(row.tags_json, []),
+      timeline: (eventsByContact.get(row.id) ?? []).map((event) => ({
+        label: event.label,
+        when: relativeTime(event.occurred_at, now),
+      })),
+    }));
+
+  const journeyRows = all<JourneyRow>(
+    `SELECT id, workspace_id, name, status, goal FROM journeys
+     WHERE account_id = ? ORDER BY created_at ASC`,
+    [accountId],
+  );
+  const stepRows = all<StepRow>(
+    `SELECT s.id, s.journey_id, s.parent_id, s.branch_label, s.sort, s.type, s.title, s.detail,
+            s.meta, s.config_json
+     FROM journey_steps s
+     JOIN journeys j ON j.id = s.journey_id
+     WHERE j.account_id = ?
+     ORDER BY s.sort ASC`,
+    [accountId],
+  );
+  const stepsByJourney = new Map<string, StepRow[]>();
+  for (const row of stepRows) {
+    const list = stepsByJourney.get(row.journey_id) ?? [];
+    list.push(row);
+    stepsByJourney.set(row.journey_id, list);
+  }
+
+  const metrics = all<{
+    journey_id: string;
+    total: number;
+    completed: number;
+    influenced: number | null;
+  }>(
+    `SELECT e.journey_id,
+            COUNT(*) AS total,
+            SUM(CASE WHEN e.status = 'completed' THEN 1 ELSE 0 END) AS completed,
+            SUM(CASE WHEN e.status = 'completed' THEN c.value_cents ELSE 0 END) AS influenced
+     FROM enrollments e
+     JOIN contacts c ON c.id = e.contact_id
+     WHERE e.account_id = ? AND e.test_mode = 0
+     GROUP BY e.journey_id`,
+    [accountId],
+  );
+  const metricsByJourney = new Map(metrics.map((metric) => [metric.journey_id, metric]));
+
+  function buildNode(row: StepRow, rows: StepRow[]): FlowNode {
+    const children = rows.filter((step) => step.parent_id === row.id).sort((a, b) => a.sort - b.sort);
+    let paths: { label: string; nodes: FlowNode[] }[] | undefined;
+    if (row.type === "branch") {
+      const labels: string[] = [];
+      for (const child of children) {
+        const label = child.branch_label ?? "Path";
+        if (!labels.includes(label)) labels.push(label);
+      }
+      paths = labels.map((label) => ({
+        label,
+        nodes: children
+          .filter((child) => (child.branch_label ?? "Path") === label)
+          .map((child) => buildNode(child, rows)),
+      }));
+    }
+    return {
+      id: row.id,
+      type: row.type as FlowNodeType,
+      title: row.title,
+      detail: row.detail,
+      meta: row.meta ?? undefined,
+      config: parseJson<StepConfig>(row.config_json, {}),
+      paths,
+    };
+  }
+
+  const journeys: Journey[] = journeyRows
+    .filter((row) => workspaceIds.has(row.workspace_id))
+    .map((row) => {
+      const rows = stepsByJourney.get(row.id) ?? [];
+      const root = rows.filter((step) => step.parent_id === null).sort((a, b) => a.sort - b.sort);
+      const metric = metricsByJourney.get(row.id);
+      const total = metric?.total ?? 0;
+      const completed = metric?.completed ?? 0;
+      const trigger = root.find((step) => step.type === "trigger");
+      return {
+        id: row.id,
+        workspaceId: row.workspace_id,
+        name: row.name,
+        status: row.status as JourneyStatus,
+        goal: row.goal,
+        trigger: trigger?.title ?? "Custom event",
+        enrolled: total,
+        completion: total > 0 ? Math.round((completed / total) * 100) : 0,
+        influenced: money((metric?.influenced ?? 0) / 100),
+        steps: root.map((step) => buildNode(step, rows)),
+      };
+    });
+
+  const taskRows = all<{
+    id: string;
+    workspace_id: string;
+    title: string;
+    detail: string;
+    credits: number;
+    review_required: number;
+    agent: string;
+    status: string;
+  }>(
+    `SELECT id, workspace_id, title, detail, credits, review_required, agent, status
+     FROM agent_tasks WHERE account_id = ? ORDER BY created_at ASC`,
+    [accountId],
+  );
+  const tasks: AgentTask[] = taskRows.map((row) => ({
+    id: row.id,
+    workspaceId: row.workspace_id === "all" ? "all" : row.workspace_id,
+    title: row.title,
+    detail: row.detail,
+    credits: row.credits,
+    review: Boolean(row.review_required),
+    agent: row.agent,
+    status: row.status as AgentTask["status"],
+  }));
+
+  const reviewRows = all<{
+    id: string;
+    workspace_id: string;
+    kind: string;
+    title: string;
+    meta: string;
+    status: string;
+    created_at: string;
+  }>(
+    `SELECT id, workspace_id, kind, title, meta, status, created_at
+     FROM review_items WHERE account_id = ? ORDER BY created_at DESC LIMIT 20`,
+    [accountId],
+  );
+  const reviews: ReviewItem[] = reviewRows
+    .filter((row) => workspaceIds.has(row.workspace_id))
+    .map((row) => ({
+      id: row.id,
+      workspaceId: row.workspace_id,
+      kind: row.kind as ReviewItem["kind"],
+      title: row.title,
+      meta: row.meta,
+      status: row.status as ReviewItem["status"],
+      createdAt: row.created_at,
+    }));
+
+  const auditRows = all<{
+    id: string;
+    action: string;
+    actor: string;
+    state: string;
+    created_at: string;
+  }>(
+    `SELECT id, action, actor, state, created_at FROM audit_log
+     WHERE account_id = ? ORDER BY created_at DESC LIMIT 12`,
+    [accountId],
+  );
+  const audit: AuditEntry[] = auditRows.map((row) => ({
+    id: row.id,
+    action: row.action,
+    who: row.actor,
+    when: relativeTime(row.created_at, now),
+    state: row.state as AuditEntry["state"],
+  }));
+
+  const ruleRows = all<{
+    id: string;
+    name: string;
+    detail: string;
+    enabled: number;
+    last_run: string;
+    tone: string;
+  }>(
+    `SELECT id, name, detail, enabled, last_run, tone FROM rules
+     WHERE account_id = ? ORDER BY rowid ASC`,
+    [accountId],
+  );
+  const rules: RuleCheck[] = ruleRows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    detail: row.detail,
+    enabled: Boolean(row.enabled),
+    last: row.last_run,
+    tone: row.tone === "watch" ? "watch" : "ok",
+  }));
+
+  const settings = one<{ cap: number; threshold: number; pause_enabled: number }>(
+    "SELECT cap, threshold, pause_enabled FROM guardrail_settings WHERE account_id = ?",
+    [accountId],
+  );
+  const creditsCap = settings?.cap ?? 2000;
+  const creditsUsed =
+    one<{ used: number | null }>(
+      "SELECT SUM(credits) AS used FROM usage_ledger WHERE account_id = ?",
+      [accountId],
+    )?.used ?? 0;
+
+  const capRows = all<{ workspace_id: string; cap: number; agents_enabled: number }>(
+    `SELECT c.workspace_id, c.cap, c.agents_enabled
+     FROM workspace_caps c JOIN workspaces w ON w.id = c.workspace_id
+     WHERE w.account_id = ?`,
+    [accountId],
+  );
+  const workspaceUsage = new Map(
+    all<{ workspace_id: string; used: number | null }>(
+      `SELECT workspace_id, SUM(credits) AS used FROM usage_ledger
+       WHERE account_id = ? GROUP BY workspace_id`,
+      [accountId],
+    ).map((row) => [row.workspace_id, row.used ?? 0]),
+  );
+
+  const activeEnrollments =
+    one<{ count: number }>(
+      "SELECT COUNT(DISTINCT contact_id) AS count FROM enrollments WHERE account_id = ? AND test_mode = 0",
+      [accountId],
+    )?.count ?? 0;
+  const customerCount = contacts.filter((contact) => contact.stage === "Customer").length;
+  const qualified = contacts.filter((contact) => contact.intent >= 80).length;
+
+  const pipeline = [
+    { label: "Captured", count: contacts.length },
+    { label: "Enriched", count: contacts.filter((contact) => contact.enriched).length },
+    { label: "Qualified", count: qualified },
+    { label: "In journey", count: activeEnrollments },
+    { label: "Customer", count: customerCount },
+  ];
+
+  const seriesDays = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(now - (6 - index) * DAY);
+    return dayKey(date);
+  });
+  const eventSeries = new Map(
+    all<{ day: string; total: number }>(
+      `SELECT substr(occurred_at, 1, 10) AS day, COUNT(*) AS total
+       FROM events WHERE account_id = ? AND occurred_at >= ?
+       GROUP BY day`,
+      [accountId, new Date(now - 7 * DAY).toISOString()],
+    ).map((row) => [row.day, row.total]),
+  );
+  const creditSeries = new Map(
+    all<{ day: string; total: number | null }>(
+      `SELECT substr(created_at, 1, 10) AS day, SUM(credits) AS total
+       FROM usage_ledger WHERE account_id = ? AND created_at >= ?
+       GROUP BY day`,
+      [accountId, new Date(now - 7 * DAY).toISOString()],
+    ).map((row) => [row.day, row.total ?? 0]),
+  );
+  const reviewSeries = new Map(
+    all<{ day: string; total: number }>(
+      `SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS total
+       FROM review_items WHERE account_id = ? AND created_at >= ?
+       GROUP BY day`,
+      [accountId, new Date(now - 7 * DAY).toISOString()],
+    ).map((row) => [row.day, row.total]),
+  );
+
+  const nextMonth = new Date();
+  nextMonth.setMonth(nextMonth.getMonth() + 1, 1);
+  const resetInDays = Math.max(1, Math.ceil((nextMonth.getTime() - now) / DAY));
+
+  const analytics: Analytics = {
+    qualified,
+    liveJourneys: journeys.filter((journey) => journey.status === "live").length,
+    totalJourneys: journeys.length,
+    awaitingReview: reviews.filter((review) => review.status === "pending").length,
+    creditsUsed,
+    creditsCap,
+    resetInDays,
+    pipeline,
+    series: {
+      intent: seriesDays.map((day) => eventSeries.get(day) ?? 0),
+      credits: seriesDays.map((day) => creditSeries.get(day) ?? 0),
+      reviews: seriesDays.map((day) => reviewSeries.get(day) ?? 0),
+    },
+  };
+
+  const guardrails = {
+    threshold: settings?.threshold ?? 90,
+    pauseEnabled: Boolean(settings?.pause_enabled ?? 1),
+    caps: capRows.map((row) => ({
+      workspaceId: row.workspace_id,
+      cap: row.cap,
+      enabled: Boolean(row.agents_enabled),
+      used: workspaceUsage.get(row.workspace_id) ?? 0,
+    })),
+  };
+
+  const voiceRow = one<{
+    id: string;
+    name: string;
+    tones_json: string;
+    banned_json: string;
+    reading_level: string;
+  }>(
+    "SELECT id, name, tones_json, banned_json, reading_level FROM voice_profiles WHERE account_id = ?",
+    [accountId],
+  );
+  const profile: VoiceProfile = {
+    id: voiceRow?.id ?? "voice-default",
+    name: voiceRow?.name ?? "Shared house style",
+    tones: parseJson<Record<string, number>>(voiceRow?.tones_json ?? null, {
+      confident: 70,
+      warm: 55,
+      technical: 40,
+      playful: 20,
+    }),
+    banned: parseJson<string[]>(voiceRow?.banned_json ?? null, []),
+    readingLevel: voiceRow?.reading_level ?? "Grade 7 · plain English",
+  };
+
+  const knowledge: KnowledgeItem[] = all<{ id: string; title: string; content: string }>(
+    "SELECT id, title, content FROM knowledge WHERE account_id = ? ORDER BY created_at ASC",
+    [accountId],
+  );
+
+  const draftRows = all<DraftRow>(
+    `SELECT id, workspace_id, channel, tone, brief, subject, paragraphs_json, cta, status,
+            checks_json, provider, credits, assets_json, approved_by, created_at
+     FROM drafts WHERE account_id = ? ORDER BY created_at DESC LIMIT 10`,
+    [accountId],
+  );
+  const drafts: Draft[] = draftRows.map((row) => ({
+    id: row.id,
+    workspaceId: row.workspace_id,
+    channel: row.channel as Draft["channel"],
+    tone: row.tone,
+    brief: row.brief,
+    subject: row.subject,
+    paragraphs: parseJson<string[]>(row.paragraphs_json, []),
+    cta: row.cta,
+    status: row.status as Draft["status"],
+    checks: parseJson<DraftCheck[]>(row.checks_json, []),
+    provider: row.provider,
+    credits: row.credits,
+    createdAt: row.created_at,
+    approvedBy: row.approved_by ?? undefined,
+    assets: parseJson<Draft["assets"]>(row.assets_json, undefined),
+  }));
+
+  const messageRows = all<{
+    id: string;
+    name: string;
+    channel: string;
+    subject: string;
+    status: string;
+    provider: string;
+    sent_at: string | null;
+    created_at: string;
+  }>(
+    `SELECT m.id, c.name, m.channel, m.subject, m.status, m.provider, m.sent_at, m.created_at
+     FROM messages m JOIN contacts c ON c.id = m.contact_id
+     WHERE m.account_id = ? ORDER BY COALESCE(m.sent_at, m.created_at) DESC LIMIT 20`,
+    [accountId],
+  );
+  const messages: MessageRecord[] = messageRows.map((row) => ({
+    id: row.id,
+    contactName: row.name,
+    channel: row.channel,
+    subject: row.subject,
+    status: row.status,
+    provider: row.provider,
+    sentAt: relativeTime(row.sent_at ?? row.created_at, now),
+  }));
+
+  const account = one<{ name: string }>("SELECT name FROM accounts WHERE id = ?", [accountId]);
+
+  return {
+    user: { id: user.id, name: user.name, email: user.email },
+    account: { id: accountId, name: account?.name ?? "Workspace" },
+    workspaces,
+    contacts,
+    journeys,
+    tasks,
+    reviews,
+    audit,
+    rules,
+    analytics,
+    guardrails,
+    studio: { profile, knowledge, drafts },
+    messages,
+    delivery: {
+      aiProvider: process.env.AI_API_KEY ? (process.env.AI_MODEL ?? "connected model") : "local",
+      emailProvider: process.env.EMAIL_API_KEY ? "resend" : "outbox",
+      emailConfigured: Boolean(process.env.EMAIL_API_KEY),
+      aiConfigured: Boolean(process.env.AI_API_KEY),
+      webhookUrl: `${process.env.APP_URL ?? "http://localhost:3000"}/api/v1/events`,
+    },
+  };
+}

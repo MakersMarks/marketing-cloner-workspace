@@ -1,0 +1,22 @@
+type TickerStore = typeof globalThis & {
+  __marketingAiTicker?: ReturnType<typeof setInterval>;
+};
+
+export async function register() {
+  if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  const store = globalThis as TickerStore;
+  if (store.__marketingAiTicker) return;
+
+  const timer = setInterval(() => {
+    void (async () => {
+      try {
+        const { processDueEnrollments } = await import("./lib/server/engine");
+        await processDueEnrollments(25);
+      } catch (error) {
+        console.error("Journey ticker failed", error);
+      }
+    })();
+  }, 20_000);
+  timer.unref?.();
+  store.__marketingAiTicker = timer;
+}

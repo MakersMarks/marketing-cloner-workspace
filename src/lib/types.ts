@@ -1,0 +1,233 @@
+export type Workspace = {
+  id: string;
+  name: string;
+  kind: string;
+  initials: string;
+  accent: string;
+  apiKey?: string;
+  cap?: number;
+};
+
+export type ContactStage = "New" | "Qualified" | "In journey" | "At risk" | "Customer";
+
+export type TimelineEntry = { label: string; when: string };
+
+export type Contact = {
+  id: string;
+  workspaceId: string;
+  name: string;
+  email: string;
+  company: string;
+  role: string;
+  signal: string;
+  intent: number;
+  stage: ContactStage;
+  enriched: boolean;
+  owner: string;
+  value: string;
+  customerValue: number;
+  firstSeen: string;
+  fit: number;
+  region: string;
+  tags: string[];
+  timeline: TimelineEntry[];
+};
+
+export type FlowNodeType =
+  | "trigger"
+  | "wait"
+  | "rule"
+  | "branch"
+  | "send"
+  | "agent"
+  | "review"
+  | "goal";
+
+export type StepConfig = {
+  event?: string;
+  hours?: number;
+  channel?: "email" | "sms";
+  subject?: string;
+  body?: string;
+  field?: "intent" | "stage" | "enriched" | "event";
+  op?: "gte" | "eq" | "includes";
+  value?: string | number;
+  action?: "enrich" | "draft" | "summarise";
+};
+
+export type FlowNode = {
+  id: string;
+  type: FlowNodeType;
+  title: string;
+  detail: string;
+  meta?: string;
+  config?: StepConfig;
+  paths?: { label: string; nodes: FlowNode[] }[];
+};
+
+export type JourneyStatus = "live" | "paused" | "draft";
+
+export type Journey = {
+  id: string;
+  workspaceId: string;
+  name: string;
+  status: JourneyStatus;
+  goal: string;
+  trigger: string;
+  enrolled: number;
+  completion: number;
+  influenced: string;
+  steps: FlowNode[];
+};
+
+export type AgentTaskStatus = "ready" | "queued" | "done";
+
+export type AgentTask = {
+  id: string;
+  workspaceId: string | "all";
+  title: string;
+  detail: string;
+  credits: number;
+  review: boolean;
+  agent: string;
+  status: AgentTaskStatus;
+};
+
+export type ReviewStatus = "pending" | "approved" | "changes";
+
+export type ReviewItem = {
+  id: string;
+  workspaceId: string;
+  title: string;
+  meta: string;
+  kind: "Draft" | "Batch" | "Agent note" | "Message";
+  status: ReviewStatus;
+  createdAt: string;
+};
+
+export type RuleCheck = {
+  id: string;
+  name: string;
+  detail: string;
+  enabled: boolean;
+  last: string;
+  tone: "ok" | "watch";
+};
+
+export type AuditEntry = {
+  id: string;
+  action: string;
+  who: string;
+  when: string;
+  state: "approved" | "held" | "auto" | "paused" | "sent" | "updated";
+};
+
+export type DraftCheckState = "pass" | "warn" | "pending";
+
+export type DraftCheck = {
+  label: string;
+  state: DraftCheckState;
+  note: string;
+};
+
+export type DraftAssets = {
+  subjects: string[];
+  posts: string[];
+  meta: string;
+};
+
+export type Draft = {
+  id: string;
+  workspaceId: string;
+  channel: "email" | "landing" | "social";
+  tone: string;
+  brief: string;
+  subject: string;
+  paragraphs: string[];
+  cta: string;
+  status: "pending_review" | "approved" | "changes_requested";
+  checks: DraftCheck[];
+  provider: string;
+  credits: number;
+  createdAt: string;
+  approvedBy?: string;
+  assets?: DraftAssets;
+};
+
+export type VoiceProfile = {
+  id: string;
+  name: string;
+  tones: Record<string, number>;
+  banned: string[];
+  readingLevel: string;
+};
+
+export type KnowledgeItem = { id: string; title: string; content: string };
+
+export type MessageRecord = {
+  id: string;
+  contactName: string;
+  channel: string;
+  subject: string;
+  status: string;
+  provider: string;
+  sentAt: string;
+};
+
+export type Analytics = {
+  qualified: number;
+  liveJourneys: number;
+  totalJourneys: number;
+  awaitingReview: number;
+  creditsUsed: number;
+  creditsCap: number;
+  resetInDays: number;
+  pipeline: { label: string; count: number }[];
+  series: { intent: number[]; credits: number[]; reviews: number[] };
+};
+
+export type Guardrails = {
+  threshold: number;
+  pauseEnabled: boolean;
+  caps: { workspaceId: string; used: number; cap: number; enabled: boolean }[];
+};
+
+export type DeliveryInfo = {
+  aiProvider: string;
+  emailProvider: string;
+  emailConfigured: boolean;
+  aiConfigured: boolean;
+  webhookUrl: string;
+};
+
+export type Bootstrap = {
+  user: { id: string; name: string; email: string };
+  account: { id: string; name: string };
+  workspaces: Workspace[];
+  contacts: Contact[];
+  journeys: Journey[];
+  tasks: AgentTask[];
+  reviews: ReviewItem[];
+  audit: AuditEntry[];
+  rules: RuleCheck[];
+  analytics: Analytics;
+  guardrails: Guardrails;
+  studio: {
+    profile: VoiceProfile;
+    knowledge: KnowledgeItem[];
+    drafts: Draft[];
+  };
+  messages: MessageRecord[];
+  delivery: DeliveryInfo;
+};
+
+export type ApiResult = {
+  ok: boolean;
+  message?: string;
+  error?: string;
+  bootstrap?: Bootstrap;
+};
+
+export type HubTab = "overview" | "signals" | "journeys" | "studio" | "guardrails";
+
+export type Mutate = (payload: Record<string, unknown>) => Promise<ApiResult | null>;
