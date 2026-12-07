@@ -13,8 +13,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Website Clone",
-  description: "Pixel-perfect website clone",
+  title: "Free AI Assistant for Every Team | HubSpot Breeze Assistant",
+  description: "Breeze Assistant is HubSpot's free AI for every team. Get answers to questions, create personalized content, and build agents — all from your CRM data.",
 };
 
 export default function RootLayout({
