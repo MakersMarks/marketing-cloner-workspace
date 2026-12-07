@@ -12,6 +12,7 @@ import {
   type FlowNode,
 } from "@/components/hub/data";
 import { newApiKey, newId, hashPassword } from "./crypto";
+import { deliveryProvider } from "./email";
 
 type Param = string | number | null;
 
@@ -391,6 +392,8 @@ export function seedAccount(
     ["Email · owner note", "A note from your account owner"],
   ];
 
+  const seededProvider = deliveryProvider();
+  const seededDelivered = seededProvider !== "outbox";
   messageTemplates.forEach(([subject, fallback], index) => {
     const contact = seededContacts[index % seededContacts.length];
     if (!contact) return;
@@ -407,8 +410,8 @@ export function seedAccount(
         /sms/i.test(subject) ? "sms" : "email",
         subject,
         fallback,
-        process.env.EMAIL_API_KEY ? "sent" : "simulated",
-        process.env.EMAIL_API_KEY ? "resend" : "outbox",
+        seededDelivered ? "sent" : "simulated",
+        seededProvider,
         iso(DAY * (index % 6) + HOUR * 2),
         now,
       ],

@@ -529,6 +529,18 @@ export function getBootstrap(user: SessionUser): Bootstrap {
 
   const account = one<{ name: string }>("SELECT name FROM accounts WHERE id = ?", [accountId]);
 
+  const groqConfigured = Boolean(process.env.GROQ_API_KEY);
+  const openAiConfigured = Boolean(process.env.AI_API_KEY);
+  const aiConfigured = groqConfigured || openAiConfigured;
+  const aiProvider = groqConfigured
+    ? `groq · ${process.env.AI_MODEL || "openai/gpt-oss-120b"}`
+    : openAiConfigured
+      ? (process.env.AI_MODEL || "gpt-4o-mini")
+      : "local";
+  const brevoConfigured = Boolean(process.env.BREVO_API_KEY);
+  const resendConfigured = Boolean(process.env.EMAIL_API_KEY);
+  const emailProvider = brevoConfigured ? "brevo" : resendConfigured ? "resend" : "outbox";
+
   return {
     user: { id: user.id, name: user.name, email: user.email },
     account: { id: accountId, name: account?.name ?? "Workspace" },
@@ -544,11 +556,11 @@ export function getBootstrap(user: SessionUser): Bootstrap {
     studio: { profile, knowledge, drafts },
     messages,
     delivery: {
-      aiProvider: process.env.AI_API_KEY ? (process.env.AI_MODEL ?? "connected model") : "local",
-      emailProvider: process.env.EMAIL_API_KEY ? "resend" : "outbox",
-      emailConfigured: Boolean(process.env.EMAIL_API_KEY),
-      aiConfigured: Boolean(process.env.AI_API_KEY),
-      webhookUrl: `${process.env.APP_URL ?? "http://localhost:3000"}/api/v1/events`,
+      aiProvider,
+      emailProvider,
+      emailConfigured: brevoConfigured || resendConfigured,
+      aiConfigured,
+      webhookUrl: `${process.env.APP_URL || "http://localhost:3000"}/api/v1/events`,
     },
   };
 }

@@ -208,13 +208,25 @@ and see all of it persisted after a server restart.
 ```
 DATABASE_PATH=.data/marketing-ai.db
 SESSION_COOKIE=marketing_ai_session
-AI_API_KEY=            # optional, OpenAI-compatible
-AI_BASE_URL=https://api.openai.com/v1
-AI_MODEL=gpt-4o-mini
-EMAIL_API_KEY=         # optional, Resend
+
+# Free drafting: Groq (preferred when present)
+GROQ_API_KEY=
+AI_MODEL=              # optional override, defaults to openai/gpt-oss-120b
+AI_BASE_URL=           # optional override for AI_API_KEY providers
+AI_API_KEY=            # optional OpenAI-compatible fallback
+
+# Free delivery: Brevo (preferred when present)
+BREVO_API_KEY=
 EMAIL_FROM=Marketing AI <hello@example.com>
+EMAIL_API_KEY=         # optional Resend fallback (requires verified domain)
+
 CRON_SECRET=           # optional, protects /api/cron/tick
 ```
+
+Groq is selected whenever `GROQ_API_KEY` is present and uses
+`https://api.groq.com/openai/v1` with `openai/gpt-oss-120b`. Brevo is selected
+whenever `BREVO_API_KEY` is present. Without either, the app uses the labelled
+local generator and outbox.
 
 ## 12. Verification (December 2026)
 
@@ -234,7 +246,7 @@ Run against the production build on Node 24:
 Not verified in this environment: a live model provider, Resend delivery, and browser-level
 interaction. Both provider adapters are selected only by environment variables.
 
-## 13. Explicitly out of scope for v1
+## 14. Explicitly out of scope for v1
 
 Visual drag-and-drop canvas, real-time collaborative editing, Postgres/queue-backed workers,
 OAuth/SSO, roles beyond owner, localization, image generation, external MCP server, A/B

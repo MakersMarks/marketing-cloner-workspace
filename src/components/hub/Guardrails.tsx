@@ -468,9 +468,12 @@ export function Guardrails({ data, mutate }: Props) {
               </div>
             </div>
             <p className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-2.5 py-2 text-[10px] leading-4 text-[#7d968b]">
-              Add <code className="text-[#a9c2b5]">AI_API_KEY</code> or{" "}
-              <code className="text-[#a9c2b5]">EMAIL_API_KEY</code> to the environment to switch
-              providers. Without them, generation is deterministic and sends land in the outbox below.
+              Add <code className="text-[#a9c2b5]">GROQ_API_KEY</code> for free drafting, or{" "}
+              <code className="text-[#a9c2b5]">BREVO_API_KEY</code> plus a verified{" "}
+              <code className="text-[#a9c2b5]">EMAIL_FROM</code> for real delivery. The older{" "}
+              <code className="text-[#a9c2b5]">AI_API_KEY</code> and{" "}
+              <code className="text-[#a9c2b5]">EMAIL_API_KEY</code> fallbacks still work. Without a
+              provider, drafts stay local and sends land in the outbox below.
             </p>
             <div>
               <p className="font-mono text-[9px] uppercase tracking-wider text-[#5f7a6d]">

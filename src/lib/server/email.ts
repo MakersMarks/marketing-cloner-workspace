@@ -1,11 +1,69 @@
 type Delivery = { status: "sent" | "failed" | "simulated"; provider: string };
 
-export async function deliverEmail(to: string, subject: string, body: string): Promise<Delivery> {
-  const apiKey = process.env.EMAIL_API_KEY;
-  if (!apiKey) {
-    return { status: "simulated", provider: "outbox" };
-  }
+type Sender = { email: string; name?: string };
 
+function parseSender(raw: string): Sender {
+  const match = raw.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+  if (match) {
+    return { name: match[1] || undefined, email: match[2].trim() };
+  }
+  return { email: raw.trim() };
+}
+
+function escapeHtml(value: string) {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+async function deliverWithBrevo(
+  apiKey: string,
+  from: string,
+  to: string,
+  subject: string,
+  body: string,
+): Promise<Delivery> {
+  const sender = parseSender(from);
+  try {
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "api-key": apiKey,
+        accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        sender,
+        to: [{ email: to }],
+        subject,
+        textContent: body,
+        htmlContent: `<div style="white-space:pre-wrap;font-family:system-ui,sans-serif;line-height:1.6">${escapeHtml(
+          body,
+        )}</div>`,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) {
+      console.warn(`Brevo rejected the message: ${response.status}`);
+      return { status: "failed", provider: "brevo" };
+    }
+    return { status: "sent", provider: "brevo" };
+  } catch (error) {
+    console.warn("Brevo request failed:", error instanceof Error ? error.message : "unknown error");
+    return { status: "failed", provider: "brevo" };
+  }
+}
+
+async function deliverWithResend(
+  apiKey: string,
+  from: string,
+  to: string,
+  subject: string,
+  body: string,
+): Promise<Delivery> {
   try {
     const response = await fetch("https://api.resend.com/emails", {
       method: "POST",
@@ -14,20 +72,43 @@ export async function deliverEmail(to: string, subject: string, body: string): P
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        from: process.env.EMAIL_FROM ?? "Marketing AI <onboarding@resend.dev>",
+        from,
         to: [to],
         subject,
         text: body,
       }),
       signal: AbortSignal.timeout(10_000),
     });
-    if (!response.ok) return { status: "failed", provider: "resend" };
+    if (!response.ok) {
+      console.warn(`Resend rejected the message: ${response.status}`);
+      return { status: "failed", provider: "resend" };
+    }
     return { status: "sent", provider: "resend" };
-  } catch {
+  } catch (error) {
+    console.warn("Resend request failed:", error instanceof Error ? error.message : "unknown error");
     return { status: "failed", provider: "resend" };
   }
 }
 
+export async function deliverEmail(to: string, subject: string, body: string): Promise<Delivery> {
+  const brevoKey = process.env.BREVO_API_KEY;
+  const from =
+    process.env.EMAIL_FROM ||
+    (brevoKey ? "Marketing AI <hello@example.com>" : "Marketing AI <onboarding@resend.dev>");
+  if (brevoKey) {
+    return deliverWithBrevo(brevoKey, from, to, subject, body);
+  }
+
+  const resendKey = process.env.EMAIL_API_KEY;
+  if (resendKey) {
+    return deliverWithResend(resendKey, from, to, subject, body);
+  }
+
+  return { status: "simulated", provider: "outbox" };
+}
+
 export function deliveryProvider(): string {
-  return process.env.EMAIL_API_KEY ? "resend" : "outbox";
+  if (process.env.BREVO_API_KEY) return "brevo";
+  if (process.env.EMAIL_API_KEY) return "resend";
+  return "outbox";
 }

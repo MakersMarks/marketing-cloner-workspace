@@ -94,7 +94,7 @@ export function localDraft(
   };
 }
 
-function parseProviderJson(raw: string): GeneratedDraft | null {
+function parseProviderJson(raw: string, provider: string): GeneratedDraft | null {
   try {
     const cleaned = raw.replace(/```json/gi, "").replace(/```/g, "").trim();
     const parsed = JSON.parse(cleaned) as {
@@ -112,7 +112,7 @@ function parseProviderJson(raw: string): GeneratedDraft | null {
       subject: parsed.subject.slice(0, 200),
       paragraphs: paragraphs.slice(0, 6).map((paragraph) => paragraph.slice(0, 1400)),
       cta: typeof parsed.cta === "string" ? parsed.cta.slice(0, 80) : "See how it works",
-      provider: process.env.AI_MODEL ?? "connected model",
+      provider,
     };
   } catch {
     return null;
@@ -146,13 +146,19 @@ export async function generateDraftContent(input: {
     banned = [];
   }
 
-  const apiKey = process.env.AI_API_KEY;
+  const groqKey = process.env.GROQ_API_KEY;
+  const apiKey = groqKey ?? process.env.AI_API_KEY;
   if (!apiKey) {
     return localDraft(input.brief, input.channel, input.tone, input.variant, knowledge);
   }
 
-  const baseUrl = (process.env.AI_BASE_URL ?? "https://api.openai.com/v1").replace(/\/$/, "");
-  const model = process.env.AI_MODEL ?? "gpt-4o-mini";
+  const baseUrl = (
+    groqKey
+      ? "https://api.groq.com/openai/v1"
+      : (process.env.AI_BASE_URL || "https://api.openai.com/v1")
+  ).replace(/\/$/, "");
+  const model = process.env.AI_MODEL || (groqKey ? "openai/gpt-oss-120b" : "gpt-4o-mini");
+  const providerName = groqKey ? `groq · ${model}` : model;
   const system = [
     `You write marketing copy for ${input.workspaceName}.`,
     "Follow the brand profile exactly. Never use blocked phrases. Never invent a statistic or a proof point.",
@@ -218,7 +224,7 @@ export async function generateDraftContent(input: {
       choices?: { message?: { content?: string } }[];
     };
     const content = payload.choices?.[0]?.message?.content;
-    const parsed = content ? parseProviderJson(content) : null;
+    const parsed = content ? parseProviderJson(content, providerName) : null;
     if (!parsed) {
       console.warn("AI provider returned content that was not valid draft JSON");
       return {
