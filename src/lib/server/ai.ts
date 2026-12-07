@@ -199,19 +199,41 @@ export async function generateDraftContent(input: {
       signal: AbortSignal.timeout(25_000),
     });
     if (!response.ok) {
-      return localDraft(input.brief, input.channel, input.tone, input.variant, knowledge);
+      let reason = `http_${response.status}`;
+      try {
+        const body = (await response.json()) as {
+          error?: { code?: string; type?: string };
+        };
+        reason = body.error?.code ?? body.error?.type ?? reason;
+      } catch {
+        // Keep the HTTP status when the error body is not JSON.
+      }
+      console.warn(`AI provider rejected the request: ${response.status} ${reason}`);
+      return {
+        ...localDraft(input.brief, input.channel, input.tone, input.variant, knowledge),
+        provider: `local-fallback · ${reason}`,
+      };
     }
     const payload = (await response.json()) as {
       choices?: { message?: { content?: string } }[];
     };
     const content = payload.choices?.[0]?.message?.content;
     const parsed = content ? parseProviderJson(content) : null;
-    return (
-      parsed ?? localDraft(input.brief, input.channel, input.tone, input.variant, knowledge)
+    if (!parsed) {
+      console.warn("AI provider returned content that was not valid draft JSON");
+      return {
+        ...localDraft(input.brief, input.channel, input.tone, input.variant, knowledge),
+        provider: "local-fallback · invalid_json",
+      };
+    }
+    return parsed;
+  } catch (error) {
+    console.warn(
+      "AI provider request failed:",
+      error instanceof Error ? error.message : "unknown error",
     );
-  } catch {
     const fallback = localDraft(input.brief, input.channel, input.tone, input.variant, knowledge);
-    return { ...fallback, provider: "local-fallback" };
+    return { ...fallback, provider: "local-fallback · network" };
   }
 }
 
