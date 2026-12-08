@@ -228,7 +228,54 @@ CREATE TABLE IF NOT EXISTS audit_log (
   entity TEXT,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS social_accounts (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  workspace_id TEXT REFERENCES workspaces(id),
+  platform TEXT NOT NULL,
+  handle TEXT NOT NULL,
+  external_id TEXT NOT NULL DEFAULT '',
+  access_token TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'connected',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(account_id, platform)
+);
+CREATE TABLE IF NOT EXISTS social_posts (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  platform TEXT NOT NULL,
+  body TEXT NOT NULL,
+  script_json TEXT NOT NULL DEFAULT '{}',
+  research_id TEXT,
+  status TEXT NOT NULL DEFAULT 'draft',
+  scheduled_at TEXT,
+  posted_at TEXT,
+  external_id TEXT,
+  external_url TEXT,
+  media_path TEXT,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS research_items (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+  source TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  angle TEXT NOT NULL DEFAULT '',
+  score INTEGER NOT NULL DEFAULT 50,
+  status TEXT NOT NULL DEFAULT 'new',
+  created_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_contacts_account ON contacts(account_id);
+CREATE INDEX IF NOT EXISTS idx_social_posts_due ON social_posts(status, scheduled_at);
+CREATE INDEX IF NOT EXISTS idx_social_posts_account ON social_posts(account_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_research_account ON research_items(account_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_contacts_workspace ON contacts(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_events_contact ON events(contact_id, occurred_at);
 CREATE INDEX IF NOT EXISTS idx_steps_journey ON journey_steps(journey_id, parent_id, sort);

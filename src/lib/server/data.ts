@@ -18,10 +18,17 @@ import type {
   MessageRecord,
   ReviewItem,
   RuleCheck,
+  SocialChannel,
+  SocialInfo,
+  SocialPlatform,
+  SocialPost,
   StepConfig,
   VoiceProfile,
   Workspace,
 } from "@/lib/types";
+import { PLATFORM_CHANNELS } from "./social";
+import { latestResearch, researchFeeds } from "./research";
+import { videoBinaryAvailable } from "./video";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -541,6 +548,75 @@ export function getBootstrap(user: SessionUser): Bootstrap {
   const resendConfigured = Boolean(process.env.EMAIL_API_KEY);
   const emailProvider = brevoConfigured ? "brevo" : resendConfigured ? "resend" : "outbox";
 
+  const socialAccountRows = all<{
+    platform: string;
+    handle: string;
+    status: string;
+  }>(
+    "SELECT platform, handle, status FROM social_accounts WHERE account_id = ?",
+    [accountId],
+  );
+  const socialByPlatform = new Map(socialAccountRows.map((row) => [row.platform, row]));
+  const channels: SocialChannel[] = PLATFORM_CHANNELS.map((channel) => ({
+    platform: channel.platform,
+    label: channel.label,
+    limit: channel.limit,
+    note: channel.note,
+    connected: Boolean(socialByPlatform.get(channel.platform)?.status === "connected"),
+    handle: socialByPlatform.get(channel.platform)?.handle,
+  }));
+
+  const socialPostRows = all<{
+    id: string;
+    workspace_id: string;
+    platform: string;
+    body: string;
+    status: string;
+    scheduled_at: string | null;
+    posted_at: string | null;
+    external_url: string | null;
+    media_path: string | null;
+    error: string | null;
+    created_at: string;
+  }>(
+    `SELECT id, workspace_id, platform, body, status, scheduled_at, posted_at, external_url,
+            media_path, error, created_at
+     FROM social_posts WHERE account_id = ? ORDER BY created_at DESC LIMIT 24`,
+    [accountId],
+  );
+  const posts: SocialPost[] = socialPostRows
+    .filter((row) => workspaceIds.has(row.workspace_id))
+    .map((row) => ({
+      id: row.id,
+      workspaceId: row.workspace_id,
+      platform: row.platform as SocialPlatform,
+      body: row.body,
+      status: row.status as SocialPost["status"],
+      mediaUrl: row.media_path ? `/api/social/media/${row.media_path}` : undefined,
+      scheduledAt: row.scheduled_at ?? undefined,
+      postedAt: row.posted_at ?? undefined,
+      externalUrl: row.external_url ?? undefined,
+      error: row.error ?? undefined,
+      createdAt: relativeTime(row.created_at, now),
+    }));
+
+  const social: SocialInfo = {
+    channels,
+    posts,
+    research: latestResearch(accountId).map((row) => ({
+      id: row.id,
+      title: row.title,
+      url: row.url,
+      source: row.source,
+      summary: row.summary,
+      angle: row.angle,
+      score: row.score,
+      createdAt: relativeTime(row.created_at, now),
+    })),
+    videoEnabled: videoBinaryAvailable(),
+    feeds: researchFeeds(),
+  };
+
   return {
     user: { id: user.id, name: user.name, email: user.email },
     account: { id: accountId, name: account?.name ?? "Workspace" },
@@ -555,6 +631,7 @@ export function getBootstrap(user: SessionUser): Bootstrap {
     guardrails,
     studio: { profile, knowledge, drafts },
     messages,
+    social,
     delivery: {
       aiProvider,
       emailProvider,

@@ -12,6 +12,8 @@ export async function register() {
       try {
         const { processDueEnrollments } = await import("./lib/server/engine");
         await processDueEnrollments(25);
+        const { processDueSocialPosts } = await import("./lib/server/social");
+        await processDueSocialPosts(10);
       } catch (error) {
         console.error("Journey ticker failed", error);
       }

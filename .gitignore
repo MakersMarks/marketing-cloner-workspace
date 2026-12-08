@@ -50,3 +50,7 @@ next-env.d.ts
 
 # Local temp files
 temp/
+
+# Generated social media renders
+public/social/*.mp4
+public/social/*.ass

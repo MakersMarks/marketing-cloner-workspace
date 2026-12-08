@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   PenLine,
   RefreshCw,
+  Share2,
   ShieldCheck,
   Workflow,
   X,
@@ -22,6 +23,7 @@ import { Guardrails } from "./Guardrails";
 import { Journeys } from "./Journeys";
 import { Overview } from "./Overview";
 import { Signals } from "./Signals";
+import { Social } from "./Social";
 import { Studio } from "./Studio";
 import { WorkspaceProvider } from "./WorkspaceContext";
 
@@ -30,6 +32,7 @@ const NAV = [
   { key: "signals", label: "Signals", icon: Activity, hint: "CRM & intent" },
   { key: "journeys", label: "Journeys", icon: Workflow, hint: "Trigger sequences" },
   { key: "studio", label: "Studio", icon: PenLine, hint: "Voice & drafts" },
+  { key: "social", label: "Social", icon: Share2, hint: "Research & posting" },
   { key: "guardrails", label: "Guardrails", icon: ShieldCheck, hint: "Usage & rules" },
 ] as const;
 
@@ -143,6 +146,7 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
     signals: data.contacts.length,
     journeys: data.journeys.length,
     studio: data.studio.drafts.length,
+    social: data.social.posts.filter((post) => post.status === "scheduled").length,
   };
 
   function inspectLead(id: string) {
@@ -431,6 +435,7 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
               <Journeys data={data} appFilter={appFilter} mutate={mutate} />
             )}
             {tab === "studio" && <Studio data={data} appFilter={appFilter} mutate={mutate} />}
+            {tab === "social" && <Social data={data} appFilter={appFilter} mutate={mutate} />}
             {tab === "guardrails" && <Guardrails data={data} mutate={mutate} />}
 
             <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-4 text-[11px] text-[#5f7a6d]">

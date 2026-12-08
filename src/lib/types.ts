@@ -218,7 +218,67 @@ export type Bootstrap = {
     drafts: Draft[];
   };
   messages: MessageRecord[];
+  social: SocialInfo;
   delivery: DeliveryInfo;
+};
+
+export type SocialPlatform = "x" | "facebook" | "tiktok";
+
+export type SocialAccount = {
+  id: string;
+  platform: SocialPlatform;
+  handle: string;
+  status: "connected" | "blocked";
+  createdAt: string;
+};
+
+export type SocialPostStatus =
+  | "draft"
+  | "scheduled"
+  | "posted"
+  | "blocked"
+  | "failed";
+
+export type SocialPost = {
+  id: string;
+  workspaceId: string;
+  platform: SocialPlatform;
+  body: string;
+  status: SocialPostStatus;
+  mediaUrl?: string;
+  scheduledAt?: string;
+  postedAt?: string;
+  externalUrl?: string;
+  error?: string;
+  createdAt: string;
+};
+
+export type ResearchItem = {
+  id: string;
+  title: string;
+  url: string;
+  source: string;
+  summary: string;
+  angle: string;
+  score: number;
+  createdAt: string;
+};
+
+export type SocialChannel = {
+  platform: SocialPlatform;
+  label: string;
+  limit: number;
+  connected: boolean;
+  handle?: string;
+  note: string;
+};
+
+export type SocialInfo = {
+  channels: SocialChannel[];
+  posts: SocialPost[];
+  research: ResearchItem[];
+  videoEnabled: boolean;
+  feeds: string[];
 };
 
 export type ApiResult = {
@@ -228,6 +288,12 @@ export type ApiResult = {
   bootstrap?: Bootstrap;
 };
 
-export type HubTab = "overview" | "signals" | "journeys" | "studio" | "guardrails";
+export type HubTab =
+  | "overview"
+  | "signals"
+  | "journeys"
+  | "studio"
+  | "social"
+  | "guardrails";
 
 export type Mutate = (payload: Record<string, unknown>) => Promise<ApiResult | null>;

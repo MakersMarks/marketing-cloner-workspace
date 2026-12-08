@@ -252,3 +252,40 @@ Visual drag-and-drop canvas, real-time collaborative editing, Postgres/queue-bac
 OAuth/SSO, roles beyond owner, localization, image generation, external MCP server, A/B
 experiment statistics, deliverability tooling, and landing-page/form builders. The schema and
 service boundaries leave room for each.
+
+## 15. Social publishing
+
+A fifth loop runs alongside the marketing engine: research a story, draft platform-native
+posts, render a vertical video, then schedule or publish it.
+
+| Step | Module | What happens |
+|---|---|---|
+| Research | `src/lib/server/research.ts` | Fetches public RSS/Atom feeds, de-duplicates against stored stories, and asks the configured model for an angle and a relevance score. Costs 2 credits per sweep. |
+| Draft | `src/lib/server/social.ts` | One model call returns an X post, a Facebook post, a TikTok caption and a video script (hook, beats, CTA). Costs 4 credits. |
+| Video | `src/lib/server/video.ts` | Renders a silent 1080x1920 H.264 MP4 with timed caption scenes using the bundled `ffmpeg-static` binary and the Poppins files in `public/social/fonts`. |
+| Publish | `social.ts` | Posts through the platform API with the connected account's token, or blocks the post with an explicit reason. |
+| Schedule | `instrumentation.ts` | The ticker publishes scheduled posts when they come due. |
+
+Tables: `social_accounts` (platform, handle, external id, token), `social_posts` (body, script,
+status, schedule, media, external id), `research_items` (source, title, url, summary, angle,
+score). Tokens are stored server-side and never included in the bootstrap payload.
+
+Configuration: `SOCIAL_RESEARCH_FEEDS` overrides the default feeds; `FFMPEG_PATH` overrides the
+bundled binary. Rendered videos live in `.data/social/` and are streamed by
+`GET /api/social/media/:file` (session required, Range supported).
+
+### Platform constraints (verified December 2026)
+
+- **X** — the free API tier no longer exists. Posting is pay-per-use (about $0.015 per post,
+  $0.20 when the post contains a URL) and needs purchased credits, so automated posting is not
+  free.
+- **TikTok** — the Content Posting API can be used by an unaudited app, but every upload is
+  forced to `SELF_ONLY` viewership and accounts must be private at posting time. Public posting
+  requires an app audit.
+- **Facebook** — a Page access token with `pages_manage_posts` posts to a Page you administer;
+  no app review is needed for your own Page.
+- **Account creation is deliberately not automated.** X, Meta and TikTok require human
+  verification (phone, captcha, identity) and their terms forbid programmatic sign-up. Connect
+  an account you created yourself.
+- Video is silent caption footage. Voiceover would need a TTS provider; the local option is
+  Piper, which is not installed here.

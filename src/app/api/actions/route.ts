@@ -20,6 +20,15 @@ import {
   type ActionResult,
 } from "@/lib/server/actions";
 import { enrollContact, resolveReview } from "@/lib/server/engine";
+import { runResearch } from "@/lib/server/research";
+import {
+  composeSocialPosts,
+  connectSocialAccount,
+  disconnectSocialAccount,
+  publishSocialPost,
+  renderSocialVideoAction,
+  scheduleSocialPost,
+} from "@/lib/server/social";
 import { one } from "@/lib/server/db";
 import type { StepConfig } from "@/lib/types";
 
@@ -220,6 +229,51 @@ export async function POST(request: Request) {
               ? (record(payload.config) as StepConfig)
               : undefined,
           }),
+        );
+
+      case "social.research":
+        return finish(
+          await runResearch(user.accountId, user.name, text(payload.workspaceId) || undefined),
+        );
+
+      case "social.draft":
+        return finish(
+          await composeSocialPosts(
+            user.accountId,
+            user.name,
+            text(payload.researchId),
+            text(payload.workspaceId) || undefined,
+          ),
+        );
+
+      case "social.render":
+        return finish(
+          await renderSocialVideoAction(user.accountId, user.name, text(payload.postId)),
+        );
+
+      case "social.schedule":
+        return finish(
+          scheduleSocialPost(user.accountId, user.name, text(payload.postId), text(payload.when)),
+        );
+
+      case "social.publish":
+        return finish(
+          await publishSocialPost(user.accountId, user.name, text(payload.postId)),
+        );
+
+      case "social.connect":
+        return finish(
+          connectSocialAccount(user.accountId, user.name, {
+            platform: text(payload.platform),
+            handle: text(payload.handle),
+            externalId: text(payload.externalId),
+            token: text(payload.token),
+          }),
+        );
+
+      case "social.disconnect":
+        return finish(
+          disconnectSocialAccount(user.accountId, user.name, text(payload.platform)),
         );
 
       case "sync":
