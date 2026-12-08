@@ -335,12 +335,14 @@ export async function processEnrollment(enrollmentId: string): Promise<void> {
             new Date().toISOString(),
           ],
         );
+        const deliveryLabel =
+          delivery.status === "sent" ? "Sent" : delivery.status === "failed" ? "Failed" : "Queued";
         logAudit(
           enrollment.account_id,
           contact.workspace_id,
-          `${delivery.status === "sent" ? "Sent" : "Queued"} “${subject}” to ${contact.name}`,
+          `${deliveryLabel} “${subject}” to ${contact.name}`,
           "Engine",
-          "sent",
+          delivery.status === "failed" ? "failed" : "sent",
           enrollment.id,
         );
         const next = nextCursor(enrollment.journey_id, step, enrollment.branch_return_id);

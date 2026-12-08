@@ -3,11 +3,18 @@ type Delivery = { status: "sent" | "failed" | "simulated"; provider: string };
 type Sender = { email: string; name?: string };
 
 function parseSender(raw: string): Sender {
-  const match = raw.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
   if (match) {
     return { name: match[1] || undefined, email: match[2].trim() };
   }
-  return { email: raw.trim() };
+  // Tolerate "Name address@example.com" without the angle brackets.
+  const bare = trimmed.match(/\S+@\S+/);
+  if (bare) {
+    const name = trimmed.replace(bare[0], "").trim();
+    return { name: name || undefined, email: bare[0] };
+  }
+  return { email: trimmed };
 }
 
 function escapeHtml(value: string) {
@@ -47,7 +54,14 @@ async function deliverWithBrevo(
       signal: AbortSignal.timeout(10_000),
     });
     if (!response.ok) {
-      console.warn(`Brevo rejected the message: ${response.status}`);
+      let reason = "";
+      try {
+        const body = (await response.json()) as { message?: string; code?: string };
+        reason = ` ${body.code ?? ""} ${body.message ?? ""}`.trimEnd();
+      } catch {
+        // Keep the status when the error body is not JSON.
+      }
+      console.warn(`Brevo rejected the message: ${response.status}${reason ? ` · ${reason}` : ""}`);
       return { status: "failed", provider: "brevo" };
     }
     return { status: "sent", provider: "brevo" };
