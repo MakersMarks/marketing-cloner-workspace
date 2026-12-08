@@ -264,6 +264,7 @@ export type SocialPost = {
   body: string;
   status: SocialPostStatus;
   mediaUrl?: string;
+  cardUrl?: string;
   scheduledAt?: string;
   postedAt?: string;
   externalUrl?: string;

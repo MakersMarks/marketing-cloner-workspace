@@ -255,6 +255,7 @@ CREATE TABLE IF NOT EXISTS social_posts (
   external_id TEXT,
   external_url TEXT,
   media_path TEXT,
+  card_path TEXT,
   error TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -325,6 +326,7 @@ function migrate(db: DatabaseSync) {
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
+  ensureColumn(db, "social_posts", "card_path", "TEXT");
   ensureSlotIndex(db);
 }
 
@@ -333,6 +335,13 @@ function migrate(db: DatabaseSync) {
  * already contain such a collision (nothing prevented it before), so build the index defensively:
  * release the extra rows first, and never let index creation take the app down at boot.
  */
+function ensureColumn(db: DatabaseSync, table: string, column: string, type: string): void {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!columns.some((entry) => entry.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  }
+}
+
 function ensureSlotIndex(db: DatabaseSync): void {
   const index = `CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_slot
     ON social_posts(account_id, platform, scheduled_at)

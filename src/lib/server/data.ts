@@ -580,11 +580,13 @@ export function getBootstrap(user: SessionUser): Bootstrap {
     posted_at: string | null;
     external_url: string | null;
     media_path: string | null;
+    card_path: string | null;
     error: string | null;
     created_at: string;
+    updated_at: string;
   }>(
     `SELECT id, workspace_id, platform, body, status, scheduled_at, posted_at, external_url,
-            media_path, error, created_at
+            media_path, card_path, error, created_at, updated_at
      FROM social_posts WHERE account_id = ? ORDER BY created_at DESC LIMIT 24`,
     [accountId],
   );
@@ -597,6 +599,9 @@ export function getBootstrap(user: SessionUser): Bootstrap {
       body: row.body,
       status: row.status as SocialPost["status"],
       mediaUrl: row.media_path ? `/api/social/media/${row.media_path}` : undefined,
+      cardUrl: row.card_path
+        ? `/api/social/card/${row.card_path}?v=${encodeURIComponent(row.updated_at)}`
+        : undefined,
       scheduledAt: row.scheduled_at ?? undefined,
       postedAt: row.posted_at ?? undefined,
       externalUrl: row.external_url ?? undefined,
@@ -615,11 +620,13 @@ export function getBootstrap(user: SessionUser): Bootstrap {
     posted_at: string | null;
     external_url: string | null;
     media_path: string | null;
+    card_path: string | null;
     error: string | null;
     created_at: string;
+    updated_at: string;
   }>(
     `SELECT id, workspace_id, platform, body, status, scheduled_at, posted_at, external_url,
-            media_path, error, created_at
+            media_path, card_path, error, created_at, updated_at
      FROM social_posts
      WHERE account_id = ? AND status IN ('scheduled', 'pending_review')
      ORDER BY scheduled_at ASC`,
@@ -633,6 +640,9 @@ export function getBootstrap(user: SessionUser): Bootstrap {
       body: row.body,
       status: row.status as SocialPost["status"],
       mediaUrl: row.media_path ? `/api/social/media/${row.media_path}` : undefined,
+      cardUrl: row.card_path
+        ? `/api/social/card/${row.card_path}?v=${encodeURIComponent(row.updated_at)}`
+        : undefined,
       scheduledAt: row.scheduled_at ?? undefined,
       postedAt: row.posted_at ?? undefined,
       externalUrl: row.external_url ?? undefined,

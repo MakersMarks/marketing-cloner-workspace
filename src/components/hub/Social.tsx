@@ -728,6 +728,23 @@ export function Social({ data, appFilter, mutate }: Props) {
                       </span>
                     </div>
 
+                    {post.cardUrl ? (
+                      <div className="mt-2 space-y-1">
+                        <img
+                          src={post.cardUrl}
+                          alt={`Branded graphic for the ${post.platform} post`}
+                          className="w-full max-w-[200px] rounded-lg border border-white/10"
+                        />
+                        <a
+                          href={`${post.cardUrl}&download=1`}
+                          download
+                          className="block text-[10px] text-emerald-300 underline-offset-2 hover:underline"
+                        >
+                          Download card (SVG)
+                        </a>
+                      </div>
+                    ) : null}
+
                     <p className="mt-2 whitespace-pre-wrap text-[11px] leading-4 text-[#c7dbd1]">
                       {post.body.length > 420 ? `${post.body.slice(0, 420)}…` : post.body}
                     </p>
@@ -779,6 +796,25 @@ export function Social({ data, appFilter, mutate }: Props) {
                               : "Render video"}
                         </button>
                       ) : null}
+
+                      <button
+                        type="button"
+                        disabled={busy === `card-${post.id}`}
+                        onClick={() =>
+                          void run(`card-${post.id}`, {
+                            type: "social.card",
+                            postId: post.id,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 px-2.5 py-1.5 text-[11px] font-medium text-[#c7dbd1] transition hover:bg-white/[0.05] disabled:opacity-60"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        {busy === `card-${post.id}`
+                          ? "Drawing…"
+                          : post.cardUrl
+                            ? "Re-make graphic"
+                            : "Make graphic"}
+                      </button>
 
                       <input
                         type="datetime-local"

@@ -30,6 +30,7 @@ import {
   saveAutopilot,
 } from "@/lib/server/autopilot";
 import { analyzeBrand } from "@/lib/server/brand";
+import { renderSocialCard } from "@/lib/server/graphics";
 import { runResearch } from "@/lib/server/research";
 import {
   composeSocialPosts,
@@ -300,6 +301,9 @@ export async function POST(request: Request) {
         return finish(
           await renderSocialVideoAction(user.accountId, user.name, text(payload.postId)),
         );
+
+      case "social.card":
+        return finish(renderSocialCard(user.accountId, user.name, text(payload.postId)));
 
       case "social.schedule":
         return finish(
