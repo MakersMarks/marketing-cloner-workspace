@@ -131,8 +131,10 @@ export async function generateDraftContent(input: {
     "SELECT tones_json, banned_json, reading_level FROM voice_profiles WHERE account_id = ?",
     [input.accountId],
   );
+  // Brand entries lead so the analysed positioning survives the prompt window.
   const knowledge = all<{ title: string; content: string }>(
-    "SELECT title, content FROM knowledge WHERE account_id = ? ORDER BY created_at ASC LIMIT 8",
+    `SELECT title, content FROM knowledge WHERE account_id = ?
+     ORDER BY CASE WHEN title LIKE 'Brand · %' THEN 0 ELSE 1 END, created_at DESC LIMIT 8`,
     [input.accountId],
   );
 

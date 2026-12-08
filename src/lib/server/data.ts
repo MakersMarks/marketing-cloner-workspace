@@ -15,6 +15,7 @@ import type {
   Journey,
   JourneyStatus,
   KnowledgeItem,
+  BrandProfile,
   MessageRecord,
   ReviewItem,
   RuleCheck,
@@ -27,6 +28,7 @@ import type {
   Workspace,
 } from "@/lib/types";
 import { PLATFORM_CHANNELS } from "./social";
+import { getBrand } from "./brand";
 import { latestResearch, researchFeeds } from "./research";
 import { videoBinaryAvailable } from "./video";
 
@@ -600,6 +602,24 @@ export function getBootstrap(user: SessionUser): Bootstrap {
       createdAt: relativeTime(row.created_at, now),
     }));
 
+  const storedBrand = getBrand(accountId);
+  const brand: BrandProfile | null = storedBrand
+    ? {
+        website: storedBrand.website,
+        name: storedBrand.name,
+        oneLiner: storedBrand.oneLiner,
+        audience: storedBrand.audience,
+        pillars: storedBrand.pillars,
+        keywords: storedBrand.keywords,
+        offers: storedBrand.offers,
+        tones: storedBrand.tones,
+        readingLevel: storedBrand.readingLevel,
+        pages: storedBrand.pages,
+        provider: storedBrand.provider,
+        analyzedAt: relativeTime(storedBrand.analyzedAt, now),
+      }
+    : null;
+
   const social: SocialInfo = {
     channels,
     posts,
@@ -631,6 +651,7 @@ export function getBootstrap(user: SessionUser): Bootstrap {
     guardrails,
     studio: { profile, knowledge, drafts },
     messages,
+    brand,
     social,
     delivery: {
       aiProvider,

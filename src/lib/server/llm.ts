@@ -44,7 +44,7 @@ function parseJson(raw: string): unknown {
 export async function chatJson<T>(
   system: string,
   user: string,
-  options: { timeoutMs?: number; temperature?: number } = {},
+  options: { timeoutMs?: number; temperature?: number; maxTokens?: number } = {},
 ): Promise<AiReply<T>> {
   const config = aiConfig();
   if (!config) return { ok: false, reason: "no_key", provider: "local" };
@@ -59,6 +59,7 @@ export async function chatJson<T>(
       body: JSON.stringify({
         model: config.model,
         temperature: options.temperature ?? 0.6,
+        max_tokens: options.maxTokens ?? 1_200,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: system },

@@ -5,6 +5,7 @@ import { all, execute, one } from "./db";
 import { newId } from "./crypto";
 import { logAudit, spendCredits } from "./guard";
 import { chatJson } from "./llm";
+import { brandBrief, getBrand } from "./brand";
 import { renderVideo, videoBinaryAvailable } from "./video";
 
 export type ActionOutcome = { ok: true; message: string } | { ok: false; error: string };
@@ -85,7 +86,82 @@ type ComposeReply = {
   hook?: unknown;
   beats?: unknown;
   cta?: unknown;
+  claims?: unknown;
 };
+
+function normalizeForMatch(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Strips escaped or raw HTML that can survive a feed description. */
+function plainText(value: string): string {
+  return value
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&[a-z]+;/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Verifies the model's own claim citations against the gathered sources.
+ * Deterministic: no second model call, so it cannot be rate-limited away.
+ * Each claim must quote a phrase (3+ meaningful words) that really appears in the
+ * story, brand profile or approved knowledge.
+ */
+export function unsupportedClaims(claims: unknown, grounding: string): string[] {
+  if (!Array.isArray(claims)) return [];
+  const haystack = normalizeForMatch(grounding);
+  const rawHaystack = grounding.toLowerCase();
+  const problems: string[] = [];
+
+  for (const entry of claims.slice(0, 20)) {
+    if (typeof entry !== "object" || entry === null) continue;
+    const record = entry as Record<string, unknown>;
+    const claim = typeof record.text === "string" ? record.text.trim().slice(0, 220) : "";
+    const source = typeof record.source === "string" ? record.source : "";
+    if (!claim) continue;
+
+    const words = normalizeForMatch(source)
+      .split(" ")
+      .filter((word) => word.length > 3);
+    if (words.length < 3) {
+      problems.push(claim);
+      continue;
+    }
+    const matched = words.filter((word) => haystack.includes(word)).length;
+    const sourceMatches = matched / words.length >= 0.6 && matched >= 2;
+
+    // Numbers are the riskiest claim type: every number must really appear in the sources.
+    const numbers = claim.match(/\d+(?:[.,]\d+)*/g) ?? [];
+    const numbersMatch = numbers.every(
+      (number) =>
+        rawHaystack.includes(number.toLowerCase()) ||
+        rawHaystack.includes(number.replace(/,/g, "").toLowerCase()),
+    );
+
+    if (!sourceMatches || !numbersMatch) problems.push(claim);
+  }
+
+  return problems.slice(0, 6);
+}
+
+const ANNOUNCEMENT =
+  /\b(now (?:integrates|supports|offers|works with|has|available)|is now available|launch(?:es|ed|ing)?|announc(?:es|ed|ing)|unveil(?:s|ed|ing)?|debut(?:s|ed|ing)?|release(?:s|d|ing)?|ships?|roll(?:s|ed|ing)? out|introduc(?:es|ed|ing)|add(?:s|ed|ing)? (?:a |an |the )?(?:new |native )?(?:integration|feature|support)|brings? .{0,40} to|partner(?:s|ed|ship)? with|integrat(?:es|ed|ing|ion) with|teams? up with)\b/i;
+
+/**
+ * Catches the model turning an external news story into a fake brand announcement,
+ * for example "Basecamp now integrates <some other product>".
+ */
+export function ungroundedAnnouncement(body: string, brandName: string, grounding: string): boolean {
+  if (!ANNOUNCEMENT.test(body)) return false;
+  const brand = brandName.trim().toLowerCase();
+  if (brand.length > 2 && !body.toLowerCase().includes(brand)) return false;
+  return !ANNOUNCEMENT.test(grounding);
+}
 
 export type SocialScript = { hook: string; beats: string[]; cta: string };
 
@@ -153,13 +229,20 @@ export async function composeSocialPosts(
     }
   })();
   const knowledge = all<{ title: string; content: string }>(
-    "SELECT title, content FROM knowledge WHERE account_id = ? ORDER BY created_at ASC LIMIT 5",
+    `SELECT title, content FROM knowledge WHERE account_id = ?
+     ORDER BY CASE WHEN title LIKE 'Brand · %' THEN 0 ELSE 1 END, created_at DESC LIMIT 6`,
     [accountId],
   );
 
+  const brand = getBrand(accountId);
+  const brief = brandBrief(brand);
   const system = [
     `You write social posts for ${workspace.name}.`,
+    brief,
+    brief ? "Stay inside the stated pillars and audience; do not drift into unrelated topics." : "",
     "Ground every claim in the supplied story and approved knowledge. Never invent numbers, quotes or customers.",
+    "The story is third-party news. Never state or imply that the brand offers, launches, integrates, partners with or is mentioned in the story. Do not join a brand fact and a story fact into one sentence that reads like an announcement.",
+    "The suggested angle is a framing hint, not a fact: it can shape the takeaway but must never be presented as something the brand did.",
     "Return JSON only with keys: x (string, at most 280 characters), facebook (string, 2 short paragraphs), tiktok (string caption, at most 2200 characters), hook (string, at most 90 characters), beats (array of 3 to 5 short sentences), cta (string, at most 60 characters).",
     `Tone targets: ${Object.entries(tones)
       .map(([name, value]) => `${name} ${value}/100`)
@@ -169,6 +252,7 @@ export async function composeSocialPosts(
       ? `Approved knowledge:\n${knowledge.map((item) => `- ${item.title}: ${item.content}`).join("\n")}`
       : "",
     "Hooks must earn the first second. Beats must each stand alone on screen.",
+    'Also return claims: an array of every factual claim you made, each as {"text":"the claim","source":"an exact phrase of 6+ words copied from the story or approved knowledge that supports it"}. Every number, price, capability or customer fact must appear in claims. Do not invent a source phrase.',
   ]
     .filter(Boolean)
     .join("\n");
@@ -177,32 +261,172 @@ export async function composeSocialPosts(
     `Story: ${research.title}`,
     `Source: ${research.source}`,
     research.summary ? `Summary: ${research.summary}` : "",
-    research.angle ? `Angle: ${research.angle}` : "",
+    research.angle ? `Suggested angle (framing only, not a fact): ${research.angle}` : "",
     "Write platform-native copy, not one caption copy-pasted three times.",
   ]
     .filter(Boolean)
     .join("\n");
 
-  const reply = await chatJson<ComposeReply>(system, user);
+  let reply = await chatJson<ComposeReply>(system, user, { maxTokens: 2_800 });
+  if (!reply.ok) {
+    // A truncated or malformed JSON reply is worth exactly one stricter retry.
+    reply = await chatJson<ComposeReply>(
+      `${system}\nReturn one JSON object with the keys x, facebook, tiktok, hook, beats, cta. No prose, no markdown fences, no nested objects.`,
+      user,
+      { maxTokens: 2_800, temperature: 0.3 },
+    );
+  }
   const data: ComposeReply = reply.ok ? reply.data : {};
-  const provider = reply.ok ? reply.provider : "local";
+  if (!reply.ok) {
+    console.warn(`Social draft fell back to local copy: ${reply.reason} (${reply.provider})`);
+  }
+  const provider = reply.ok ? reply.provider : `local-fallback · ${reply.reason}`;
 
-  const fallbackHook = research.title.slice(0, 90);
-  const fallbackBody = `${research.title}. ${research.angle || research.summary || ""} ${
+  const brandName = brand?.name?.trim() || workspace.name;
+  const grounding = `${plainText(research.title)} ${plainText(research.summary)} ${brief} ${knowledge
+    .map((item) => `${item.title} ${item.content}`)
+    .join(" ")}`;
+
+  const storyTitle = plainText(research.title);
+  const storySummary = plainText(research.summary);
+  const storyAngle = plainText(research.angle);
+  const fallbackHook = storyTitle.slice(0, 90);
+  const safeAngle = storyAngle && !ANNOUNCEMENT.test(storyAngle) ? storyAngle : "";
+  const fallbackBody = `${storyTitle}. ${safeAngle || storySummary || ""} ${
     research.source ? `Source: ${research.source}.` : ""
   }`.trim();
 
-  const bodies: Record<SocialPlatform, string> = {
-    x: (typeof data.x === "string" && data.x.trim() ? data.x : fallbackBody).slice(0, 280),
-    facebook: (typeof data.facebook === "string" && data.facebook.trim()
-      ? data.facebook
-      : `${fallbackBody}\n\nWhat do you think?`).slice(0, 63_206),
-    tiktok: (typeof data.tiktok === "string" && data.tiktok.trim() ? data.tiktok : fallbackBody).slice(
-      0,
+  const trimTo = (text: string, limit: number): string => {
+    if (text.length <= limit) return text;
+    const cut = text.slice(0, limit - 1);
+    const space = cut.lastIndexOf(" ");
+    return `${(space > limit * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+  };
+
+    let bodies: Record<SocialPlatform, string> = {
+    x: trimTo(typeof data.x === "string" && data.x.trim() ? data.x : fallbackBody, 280),
+    facebook: trimTo(
+      typeof data.facebook === "string" && data.facebook.trim()
+        ? data.facebook
+        : `${fallbackBody}\n\nWhat do you think?`,
+      63_206,
+    ),
+    tiktok: trimTo(typeof data.tiktok === "string" && data.tiktok.trim() ? data.tiktok : fallbackBody, 2_200),
+  };
+
+  const deterministicFlags = (candidate: Record<SocialPlatform, string>) =>
+    (Object.keys(candidate) as SocialPlatform[]).filter((platform) =>
+      ungroundedAnnouncement(candidate[platform], brandName, grounding),
+    );
+
+  const safeBeats = (storySummary || storyTitle)
+    .split(/(?<=[.!?])\s+/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 20)
+    .slice(0, 3);
+  const safeScript: SocialScript = {
+    hook: storyTitle.slice(0, 90),
+    beats: safeBeats.length > 0 ? safeBeats : [fallbackHook],
+    cta: "Read the full story",
+  };
+
+  const conservativeCopy = (): Record<SocialPlatform, string> => ({
+    x: trimTo(`${storyTitle}. ${research.source ? `Source: ${research.source}.` : ""}`, 280),
+    facebook: trimTo(
+      `${storyTitle}.\n\n${storySummary || safeAngle || ""}\n\nWhat is your team seeing?`,
+      63_206,
+    ),
+    tiktok: trimTo(
+      `${fallbackHook}. ${(safeBeats.length > 0 ? safeBeats : [storySummary || ""]).join(" ")} ${
+        research.source ? `Via ${research.source}.` : ""
+      }`.trim(),
       2_200,
     ),
+  });
+
+  let usedFallbackCopy = false;
+  let unverified = false;
+  let script = scriptFrom(data, fallbackHook);
+
+  const applyCorrection = (candidate: ComposeReply): void => {
+    bodies = {
+      x: trimTo(typeof candidate.x === "string" && candidate.x.trim() ? candidate.x : bodies.x, 280),
+      facebook: trimTo(
+        typeof candidate.facebook === "string" && candidate.facebook.trim()
+          ? candidate.facebook
+          : bodies.facebook,
+        63_206,
+      ),
+      tiktok: trimTo(
+        typeof candidate.tiktok === "string" && candidate.tiktok.trim()
+          ? candidate.tiktok
+          : bodies.tiktok,
+        2_200,
+      ),
+    };
+    const beats = Array.isArray(candidate.beats)
+      ? candidate.beats
+          .filter((beat): beat is string => typeof beat === "string" && beat.trim().length > 0)
+          .slice(0, 5)
+      : [];
+    script = {
+      hook:
+        typeof candidate.hook === "string" && candidate.hook.trim()
+          ? candidate.hook.trim().slice(0, 160)
+          : script.hook,
+      beats: beats.length > 0 ? beats.map((beat) => beat.slice(0, 220)) : script.beats,
+      cta:
+        typeof candidate.cta === "string" && candidate.cta.trim()
+          ? candidate.cta.trim().slice(0, 120)
+          : script.cta,
+    };
   };
-  const script = scriptFrom(data, fallbackHook);
+
+  const scriptText = () => `${script.hook} ${script.beats.join(" ")} ${script.cta}`;
+
+  if (reply.ok) {
+    let claims: unknown = data.claims;
+    let problems = unsupportedClaims(claims, grounding);
+    const deterministicProblem = () =>
+      deterministicFlags(bodies).length > 0 ||
+      ungroundedAnnouncement(scriptText(), brandName, grounding);
+
+    if (deterministicProblem() || problems.length > 0) {
+      const correction = await chatJson<ComposeReply>(
+        [
+          system,
+          "CORRECTION: these claims were not supported by the sources:",
+          problems.length > 0
+            ? problems.map((claim) => `- ${claim}`).join("\n")
+            : "- the copy implies the brand did something the sources never state.",
+          "Rewrite the posts and the video script without them, and cite a real source phrase for every remaining claim. Never claim the brand offers, launches, integrates or partners with anything in the story.",
+        ].join("\n"),
+        user,
+        { maxTokens: 2_800, temperature: 0.2 },
+      );
+      if (correction.ok) {
+        applyCorrection(correction.data);
+        claims = correction.data.claims ?? claims;
+        problems = unsupportedClaims(claims, grounding);
+      }
+    }
+
+    const missingClaims = !Array.isArray(claims) || claims.length === 0;
+
+    if (deterministicProblem() || problems.length > 0) {
+      bodies = conservativeCopy();
+      script = { ...safeScript };
+      usedFallbackCopy = true;
+      console.warn(
+        `Social draft replaced with conservative copy (unsupported claims=${problems.length}, deterministic=${deterministicProblem()})`,
+        problems.slice(0, 3),
+      );
+    } else if (missingClaims) {
+      // No citations means we cannot mechanically verify the copy. Keep it and say so.
+      unverified = true;
+      console.warn("Social draft returned no claim citations: kept but flagged as unverified");
+    }
+  }
   const now = new Date().toISOString();
 
   for (const channel of PLATFORM_CHANNELS) {
@@ -233,7 +457,16 @@ export async function composeSocialPosts(
     research.id,
   );
 
-  return { ok: true, message: `Drafted X, Facebook and TikTok posts · ${provider}` };
+  return {
+    ok: true,
+    message: usedFallbackCopy
+      ? "Drafted X, Facebook and TikTok posts with conservative copy: claims the sources do not support were removed."
+      : !reply.ok
+        ? `Drafted X, Facebook and TikTok posts with the local fallback (${reply.reason})`
+        : unverified
+          ? `Drafted X, Facebook and TikTok posts · ${provider} (not independently fact-checked)`
+          : `Drafted X, Facebook and TikTok posts · ${provider}`,
+  };
 }
 
 export async function renderSocialVideoAction(

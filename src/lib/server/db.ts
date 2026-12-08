@@ -272,6 +272,19 @@ CREATE TABLE IF NOT EXISTS research_items (
   status TEXT NOT NULL DEFAULT 'new',
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS brand_profiles (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+  website TEXT NOT NULL,
+  name TEXT NOT NULL,
+  one_liner TEXT NOT NULL,
+  audience TEXT NOT NULL,
+  pillars_json TEXT NOT NULL DEFAULT '[]',
+  keywords_json TEXT NOT NULL DEFAULT '[]',
+  offers_json TEXT NOT NULL DEFAULT '[]',
+  pages_json TEXT NOT NULL DEFAULT '[]',
+  provider TEXT NOT NULL,
+  analyzed_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_contacts_account ON contacts(account_id);
 CREATE INDEX IF NOT EXISTS idx_social_posts_due ON social_posts(status, scheduled_at);
 CREATE INDEX IF NOT EXISTS idx_social_posts_account ON social_posts(account_id, created_at);

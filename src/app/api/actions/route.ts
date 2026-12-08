@@ -20,6 +20,7 @@ import {
   type ActionResult,
 } from "@/lib/server/actions";
 import { enrollContact, resolveReview } from "@/lib/server/engine";
+import { analyzeBrand } from "@/lib/server/brand";
 import { runResearch } from "@/lib/server/research";
 import {
   composeSocialPosts,
@@ -229,6 +230,11 @@ export async function POST(request: Request) {
               ? (record(payload.config) as StepConfig)
               : undefined,
           }),
+        );
+
+      case "brand.analyze":
+        return finish(
+          await analyzeBrand(user.accountId, user.name, text(payload.website)),
         );
 
       case "social.research":

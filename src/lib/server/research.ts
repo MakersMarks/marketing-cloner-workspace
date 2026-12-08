@@ -2,6 +2,7 @@ import { all, execute, one } from "./db";
 import { newId } from "./crypto";
 import { logAudit, spendCredits } from "./guard";
 import { chatJson } from "./llm";
+import { brandContext, brandTopicWords } from "./brand";
 
 const DEFAULT_FEEDS = [
   "https://blog.hubspot.com/marketing/rss.xml",
@@ -57,8 +58,12 @@ function decodeEntities(value: string): string {
     .replace(/&#x27;/gi, "'");
 }
 
+// Decode first, then strip: feed descriptions often carry escaped HTML that
+// only becomes tag-like after entity decoding.
 function stripTags(value: string): string {
-  return decodeEntities(value.replace(/<[^>]+>/g, " "))
+  return decodeEntities(value)
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&[a-z]+;/gi, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -127,11 +132,12 @@ async function fetchFeed(url: string): Promise<FeedItem[]> {
   return parseFeed(xml, hostOf(url));
 }
 
-function heuristicScore(item: FeedItem): number {
+function heuristicScore(item: FeedItem, brandWords: string[]): number {
   const haystack = `${item.title} ${item.description}`.toLowerCase();
   const hits = TOPIC_WORDS.filter((word) => haystack.includes(word)).length;
+  const brandHits = brandWords.filter((word) => word.length > 3 && haystack.includes(word)).length;
   const recency = item.published ? 4 : 0;
-  return Math.min(96, 46 + hits * 8 + recency);
+  return Math.min(96, 46 + hits * 6 + brandHits * 7 + recency);
 }
 
 function parseDate(value: string): number {
@@ -198,15 +204,24 @@ export async function runResearch(
   }
 
   collected.sort((left, right) => parseDate(right.published) - parseDate(left.published));
-  const shortlist = collected.slice(0, MAX_ITEMS).map((item) => ({ ...item, score: heuristicScore(item), angle: "" }));
+  const brandWords = brandTopicWords(accountId);
+  const shortlist = collected
+    .slice(0, MAX_ITEMS)
+    .map((item) => ({ ...item, score: heuristicScore(item, brandWords), angle: "" }));
+  const brand = brandContext(accountId);
 
   const reply = await chatJson<IdeaReply>(
     [
+      brand,
+      brand ? "Score stories for how useful they are to this brand's audience and pillars." : "",
       "You are a content strategist for a small marketing team.",
       "For each story you receive, return a short angle (one sentence, under 160 characters) that turns it into a useful post for the team's own audience.",
       'Also return a relevance score from 1 to 100 for how useful the story is as marketing content. Return JSON only: {"items":[{"i":0,"angle":"...","score":72}]}.',
       "Never invent statistics, quotes or company names that are not in the story.",
-    ].join("\n"),
+      "The angle must be about the story itself. Do not invent integrations, partnerships or product features for the brand, and do not claim the brand is mentioned in the story.",
+    ]
+      .filter(Boolean)
+      .join("\n"),
     JSON.stringify(
       shortlist.map((item, index) => ({
         i: index,
@@ -215,6 +230,7 @@ export async function runResearch(
         source: item.source,
       })),
     ),
+    { maxTokens: 900 },
   );
 
   if (reply.ok && Array.isArray(reply.data.items)) {

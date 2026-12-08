@@ -289,3 +289,40 @@ bundled binary. Rendered videos live in `.data/social/` and are streamed by
   an account you created yourself.
 - Video is silent caption footage. Voiceover would need a TTS provider; the local option is
   Piper, which is not installed here.
+
+## 16. Brand onboarding
+
+`src/lib/server/brand.ts` turns a website into the context every generator already reads.
+
+- `normalizeWebsite` rejects non-http(s) schemes, credentials in the URL, non-standard ports and
+  private/loopback/link-local hosts. Redirects are followed manually (max 3) and re-validated on
+  every hop, so a public URL cannot bounce the server into its own network.
+- The crawler reads the homepage plus up to three same-origin pages whose path matches
+  about/company/pricing/services/products/solutions, skipping deeper blog paths. Pages are capped
+  at 400k characters of HTML and 6k characters of text; total prompt input is capped at 20k.
+- The model returns name, one-liner, audience, pillars, keywords, offers, four tone scores and a
+  reading level. Every field is clamped and validated server-side; when the provider is missing or
+  fails, a deterministic local extractor fills the same shape.
+- Persistence: `brand_profiles` (one row per account), the shared `voice_profiles` row (tones and
+  reading level), and four `Brand · …` knowledge entries. Re-analysis replaces only the
+  `Brand · ` entries, so hand-written knowledge survives.
+- Cost: 5 credits, charged only after the site was read successfully. The action writes an audit
+  entry and returns a summary message.
+- Consumers: research scoring adds brand keywords, the research angle prompt and the social draft
+  prompt both receive the brand brief, and `ai.ts` now orders brand knowledge first so the
+  analysed positioning is never dropped from the eight-entry prompt window.
+
+### Grounding guards on generated social copy
+
+An external story must never become a fake brand announcement. Three layers enforce this:
+
+1. The prompt states the story is third-party news and forbids implying the brand is involved.
+2. `ungroundedAnnouncement` is a deterministic check for announcement verbs (launch, announce,
+   integrate with, partner with) combined with the brand name and absent from the sources.
+3. The model must return a `claims` array, each claim quoting an exact source phrase. A
+   deterministic check requires 80% of that phrase's words to appear in the story, brand profile or
+   approved knowledge. Unsupported claims trigger one corrective rewrite; if any survive, the post
+   falls back to conservative per-platform copy built from the story's own title and summary, and
+   the UI says so. If the model returns no citations, the copy is kept but reported as not
+   independently verified. No second model call is used, so the guard cannot be disabled by rate
+   limits.

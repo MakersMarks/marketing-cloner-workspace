@@ -218,8 +218,24 @@ export type Bootstrap = {
     drafts: Draft[];
   };
   messages: MessageRecord[];
+  brand: BrandProfile | null;
   social: SocialInfo;
   delivery: DeliveryInfo;
+};
+
+export type BrandProfile = {
+  website: string;
+  name: string;
+  oneLiner: string;
+  audience: string;
+  pillars: string[];
+  keywords: string[];
+  offers: string[];
+  tones: Record<string, number>;
+  readingLevel: string;
+  pages: string[];
+  provider: string;
+  analyzedAt: string;
 };
 
 export type SocialPlatform = "x" | "facebook" | "tiktok";

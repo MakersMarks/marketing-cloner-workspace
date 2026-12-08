@@ -5,6 +5,7 @@ import {
   AtSign,
   Clock,
   Film,
+  Globe,
   Link2,
   Music2,
   Play,
@@ -55,6 +56,7 @@ export function Social({ data, appFilter, mutate }: Props) {
   const [pageId, setPageId] = useState("");
   const [token, setToken] = useState("");
   const [when, setWhen] = useState<Record<string, string>>({});
+  const [website, setWebsite] = useState(data.brand?.website ?? "");
 
   const posts = data.social.posts.filter(
     (post) => appFilter === "all" || post.workspaceId === appFilter,
@@ -63,7 +65,7 @@ export function Social({ data, appFilter, mutate }: Props) {
   async function run(key: string, payload: Record<string, unknown>) {
     setBusy(key);
     try {
-      await mutate(payload);
+      return await mutate(payload);
     } finally {
       setBusy(null);
     }
@@ -111,6 +113,107 @@ export function Social({ data, appFilter, mutate }: Props) {
           </button>
         }
       />
+
+      <Panel className="p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <span className="grid h-9 w-9 place-items-center rounded-xl border border-white/10 bg-white/[0.04] text-[#c7dbd1]">
+              <Globe className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="text-sm font-semibold text-white">Brand</h2>
+              <p className="mt-0.5 max-w-xl text-[11px] leading-4 text-[#7d968b]">
+                {data.brand
+                  ? `${data.brand.name} · analysed ${data.brand.analyzedAt} · ${data.brand.pages.length} page${
+                      data.brand.pages.length === 1 ? "" : "s"
+                    } read`
+                  : "Analyse your website once and every post, draft and research score starts from your real positioning."}
+              </p>
+            </div>
+          </div>
+          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-[#8fa79c]">
+            {data.brand ? data.brand.provider : "not set"}
+          </span>
+        </div>
+
+        {data.brand ? (
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            <div className="rounded-xl border border-white/[0.07] bg-black/20 p-2.5">
+              <p className="text-[10px] uppercase tracking-[0.14em] text-[#6f8579]">Positioning</p>
+              <p className="mt-1 text-[11px] leading-4 text-[#d7e8df]">{data.brand.oneLiner}</p>
+              <p className="mt-2 text-[11px] leading-4 text-[#8fa79c]">{data.brand.audience}</p>
+            </div>
+            <div className="rounded-xl border border-white/[0.07] bg-black/20 p-2.5">
+              <p className="text-[10px] uppercase tracking-[0.14em] text-[#6f8579]">Pillars</p>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {(data.brand.pillars.length > 0 ? data.brand.pillars : data.brand.keywords).map(
+                  (pillar) => (
+                    <span
+                      key={pillar}
+                      className="rounded-full border border-emerald-300/20 bg-emerald-400/10 px-2 py-0.5 text-[10px] text-emerald-100"
+                    >
+                      {pillar}
+                    </span>
+                  ),
+                )}
+              </div>
+            </div>
+            <div className="rounded-xl border border-white/[0.07] bg-black/20 p-2.5">
+              <p className="text-[10px] uppercase tracking-[0.14em] text-[#6f8579]">Voice</p>
+              <p className="mt-1 text-[11px] leading-4 text-[#d7e8df]">
+                {Object.keys(data.brand.tones).length === 0
+                  ? "Not scored yet"
+                  : Object.entries(data.brand.tones)
+                      .sort((left, right) => right[1] - left[1])
+                      .slice(0, 3)
+                      .map(([name, value]) => `${name} ${value}`)
+                      .join(" · ")}
+              </p>
+              <p className="mt-2 text-[11px] leading-4 text-[#8fa79c]">{data.brand.readingLevel}</p>
+            </div>
+          </div>
+        ) : null}
+
+        <form
+          className="mt-3 flex flex-wrap gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (
+              data.brand &&
+              !window.confirm(
+                `Replace the saved profile for ${data.brand.name}? Every draft, research score and voice setting uses it.`,
+              )
+            ) {
+              return;
+            }
+            void (async () => {
+              const result = await run("brand", { type: "brand.analyze", website });
+              const saved = result?.bootstrap?.brand;
+              if (result?.ok && saved) setWebsite(saved.website);
+            })();
+          }}
+        >
+          <input
+            value={website}
+            onChange={(event) => setWebsite(event.target.value)}
+            placeholder="yourbusiness.com"
+            className="min-w-0 flex-1 rounded-lg border border-white/10 bg-[#050806] px-2.5 py-1.5 text-[11px] text-white outline-none focus:border-emerald-300/40"
+          />
+          <button
+            type="submit"
+            disabled={busy === "brand"}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-400/15 px-3 py-1.5 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-400/25 disabled:opacity-60"
+          >
+            <Sparkles className="h-3 w-3" />
+            {busy === "brand" ? "Reading site…" : data.brand ? "Re-analyse" : "Analyse site"}
+          </button>
+        </form>
+        <p className="mt-2 text-[10px] leading-4 text-[#6f8579]">
+          Reads up to 4 public pages on your domain and costs 5 credits, charged only when the analysis
+          succeeds. Page text is sent to your configured AI provider. It updates the shared voice
+          profile and replaces the Brand knowledge entries; your own entries are kept.
+        </p>
+      </Panel>
 
       <div className="grid gap-3 sm:grid-cols-3">
         {data.social.channels.map((channel) => {

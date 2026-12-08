@@ -1,6 +1,7 @@
 import { createReadStream, statSync } from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { one } from "@/lib/server/db";
 import { getCurrentUser } from "@/lib/server/auth";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +17,13 @@ export async function GET(
 
   const { id } = await context.params;
   if (!NAME.test(id)) return new Response("Not found.", { status: 404 });
+
+  // Ownership check: a session alone must not read another account's renders.
+  const owned = one<{ id: string }>(
+    "SELECT id FROM social_posts WHERE account_id = ? AND media_path = ? LIMIT 1",
+    [user.accountId, id],
+  );
+  if (!owned) return new Response("Not found.", { status: 404 });
 
   const file = path.join(process.cwd(), ".data", "social", id);
   let size: number;
