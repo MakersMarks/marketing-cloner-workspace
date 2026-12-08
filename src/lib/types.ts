@@ -220,6 +220,7 @@ export type Bootstrap = {
   messages: MessageRecord[];
   brand: BrandProfile | null;
   social: SocialInfo;
+  autopilot: AutopilotInfo;
   delivery: DeliveryInfo;
 };
 
@@ -250,6 +251,7 @@ export type SocialAccount = {
 
 export type SocialPostStatus =
   | "draft"
+  | "pending_review"
   | "scheduled"
   | "posted"
   | "blocked"
@@ -287,6 +289,30 @@ export type SocialChannel = {
   connected: boolean;
   handle?: string;
   note: string;
+};
+
+export type AutopilotSettings = {
+  enabled: boolean;
+  postsPerWeek: number;
+  requireApproval: boolean;
+  workspaceId?: string;
+  lastRunAt?: string;
+  lastResult?: string;
+};
+
+export type ContentSlot = {
+  id: string;
+  platform: SocialPlatform;
+  weekday: number;
+  hour: number;
+  enabled: boolean;
+};
+
+export type AutopilotInfo = {
+  settings: AutopilotSettings;
+  slots: ContentSlot[];
+  /** Every scheduled or pending post on the account, so counts match what approve-all acts on. */
+  queued: SocialPost[];
 };
 
 export type SocialInfo = {

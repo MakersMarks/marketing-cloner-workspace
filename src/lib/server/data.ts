@@ -4,6 +4,7 @@ import { money, relativeTime } from "@/lib/format";
 import type {
   AgentTask,
   Analytics,
+  AutopilotInfo,
   AuditEntry,
   Bootstrap,
   Contact,
@@ -29,6 +30,7 @@ import type {
 } from "@/lib/types";
 import { PLATFORM_CHANNELS } from "./social";
 import { getBrand } from "./brand";
+import { ensureAutopilot, slotsFor } from "./autopilot";
 import { latestResearch, researchFeeds } from "./research";
 import { videoBinaryAvailable } from "./video";
 
@@ -602,6 +604,42 @@ export function getBootstrap(user: SessionUser): Bootstrap {
       createdAt: relativeTime(row.created_at, now),
     }));
 
+  // Unwindowed queue: approvals and the calendar must count exactly what approve-all touches.
+  const queued: SocialPost[] = all<{
+    id: string;
+    workspace_id: string;
+    platform: string;
+    body: string;
+    status: string;
+    scheduled_at: string | null;
+    posted_at: string | null;
+    external_url: string | null;
+    media_path: string | null;
+    error: string | null;
+    created_at: string;
+  }>(
+    `SELECT id, workspace_id, platform, body, status, scheduled_at, posted_at, external_url,
+            media_path, error, created_at
+     FROM social_posts
+     WHERE account_id = ? AND status IN ('scheduled', 'pending_review')
+     ORDER BY scheduled_at ASC`,
+    [accountId],
+  )
+    .filter((row) => workspaceIds.has(row.workspace_id))
+    .map((row) => ({
+      id: row.id,
+      workspaceId: row.workspace_id,
+      platform: row.platform as SocialPlatform,
+      body: row.body,
+      status: row.status as SocialPost["status"],
+      mediaUrl: row.media_path ? `/api/social/media/${row.media_path}` : undefined,
+      scheduledAt: row.scheduled_at ?? undefined,
+      postedAt: row.posted_at ?? undefined,
+      externalUrl: row.external_url ?? undefined,
+      error: row.error ?? undefined,
+      createdAt: relativeTime(row.created_at, now),
+    }));
+
   const storedBrand = getBrand(accountId);
   const brand: BrandProfile | null = storedBrand
     ? {
@@ -619,6 +657,26 @@ export function getBootstrap(user: SessionUser): Bootstrap {
         analyzedAt: relativeTime(storedBrand.analyzedAt, now),
       }
     : null;
+
+  const autopilotRow = ensureAutopilot(accountId);
+  const autopilot: AutopilotInfo = {
+    settings: {
+      enabled: Boolean(autopilotRow.enabled),
+      postsPerWeek: autopilotRow.posts_per_week,
+      requireApproval: Boolean(autopilotRow.require_approval),
+      workspaceId: autopilotRow.workspace_id ?? undefined,
+      lastRunAt: autopilotRow.last_run_at ? relativeTime(autopilotRow.last_run_at, now) : undefined,
+      lastResult: autopilotRow.last_result ?? undefined,
+    },
+    slots: slotsFor(accountId, false).map((slot) => ({
+      id: slot.id,
+      platform: slot.platform as SocialPlatform,
+      weekday: slot.weekday,
+      hour: slot.hour,
+      enabled: Boolean(slot.enabled),
+    })),
+    queued,
+  };
 
   const social: SocialInfo = {
     channels,
@@ -653,6 +711,7 @@ export function getBootstrap(user: SessionUser): Bootstrap {
     messages,
     brand,
     social,
+    autopilot,
     delivery: {
       aiProvider,
       emailProvider,

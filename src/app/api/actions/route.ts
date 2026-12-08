@@ -1,5 +1,5 @@
 import { getCurrentUser } from "@/lib/server/auth";
-import { fail, number, record, respond, sameOrigin, text } from "@/lib/server/api";
+import { fail, failWith, number, record, respond, sameOrigin, text } from "@/lib/server/api";
 import {
   addKnowledgeAction,
   addStepAction,
@@ -20,6 +20,15 @@ import {
   type ActionResult,
 } from "@/lib/server/actions";
 import { enrollContact, resolveReview } from "@/lib/server/engine";
+import {
+  addSlot,
+  approveAllPending,
+  approvePost,
+  discardPost,
+  removeSlot,
+  runAutopilot,
+  saveAutopilot,
+} from "@/lib/server/autopilot";
 import { analyzeBrand } from "@/lib/server/brand";
 import { runResearch } from "@/lib/server/research";
 import {
@@ -49,7 +58,7 @@ export async function POST(request: Request) {
   const payload = record(body);
   const type = text(payload.type);
   const finish = (result: ActionResult) =>
-    result.ok ? respond(user, result.message) : fail(result.error);
+    result.ok ? respond(user, result.message) : failWith(user, result.error);
 
   try {
     switch (type) {
@@ -236,6 +245,41 @@ export async function POST(request: Request) {
         return finish(
           await analyzeBrand(user.accountId, user.name, text(payload.website)),
         );
+
+      case "autopilot.save":
+        return finish(
+          saveAutopilot(user.accountId, user.name, {
+            enabled: typeof payload.enabled === "boolean" ? payload.enabled : undefined,
+            postsPerWeek: number(payload.postsPerWeek),
+            requireApproval:
+              typeof payload.requireApproval === "boolean" ? payload.requireApproval : undefined,
+            workspaceId: text(payload.workspaceId) || undefined,
+          }),
+        );
+
+      case "autopilot.approveAll":
+        return finish(approveAllPending(user.accountId, user.name));
+
+      case "autopilot.run":
+        return finish(await runAutopilot(user.accountId, user.name, { force: true }));
+
+      case "slot.add":
+        return finish(
+          addSlot(user.accountId, user.name, {
+            platform: text(payload.platform),
+            weekday: number(payload.weekday),
+            hour: number(payload.hour),
+          }),
+        );
+
+      case "slot.remove":
+        return finish(removeSlot(user.accountId, user.name, text(payload.slotId)));
+
+      case "social.approve":
+        return finish(approvePost(user.accountId, user.name, text(payload.postId)));
+
+      case "social.discard":
+        return finish(discardPost(user.accountId, user.name, text(payload.postId)));
 
       case "social.research":
         return finish(

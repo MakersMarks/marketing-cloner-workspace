@@ -185,7 +185,12 @@ export async function composeSocialPosts(
   actor: string,
   researchId: string,
   workspaceId?: string,
+  options: { platforms?: SocialPlatform[] } = {},
 ): Promise<ActionOutcome> {
+  const targets = PLATFORM_CHANNELS.filter(
+    (channel) => !options.platforms || options.platforms.includes(channel.platform),
+  );
+  if (targets.length === 0) return { ok: false, error: "No platform was selected for this draft." };
   const research = one<{
     id: string;
     workspace_id: string;
@@ -429,7 +434,7 @@ export async function composeSocialPosts(
   }
   const now = new Date().toISOString();
 
-  for (const channel of PLATFORM_CHANNELS) {
+  for (const channel of targets) {
     execute(
       `INSERT INTO social_posts
         (id, account_id, workspace_id, platform, body, script_json, research_id, status, created_at, updated_at)
@@ -448,10 +453,12 @@ export async function composeSocialPosts(
     );
   }
 
+  const platformNames = targets.map((channel) => channel.label).join(", ");
+
   logAudit(
     accountId,
     workspace.id,
-    `Drafted 3 social posts from “${research.title.slice(0, 60)}”`,
+    `Drafted ${targets.length} social post${targets.length === 1 ? "" : "s"} (${platformNames}) from “${research.title.slice(0, 60)}”`,
     actor,
     "auto",
     research.id,
@@ -460,12 +467,12 @@ export async function composeSocialPosts(
   return {
     ok: true,
     message: usedFallbackCopy
-      ? "Drafted X, Facebook and TikTok posts with conservative copy: claims the sources do not support were removed."
+      ? `Drafted ${platformNames} with conservative copy: claims the sources do not support were removed.`
       : !reply.ok
-        ? `Drafted X, Facebook and TikTok posts with the local fallback (${reply.reason})`
+        ? `Drafted ${platformNames} with the local fallback (${reply.reason})`
         : unverified
-          ? `Drafted X, Facebook and TikTok posts · ${provider} (not independently fact-checked)`
-          : `Drafted X, Facebook and TikTok posts · ${provider}`,
+          ? `Drafted ${platformNames} · ${provider} (not independently fact-checked)`
+          : `Drafted ${platformNames} · ${provider}`,
   };
 }
 
@@ -526,11 +533,26 @@ export function scheduleSocialPost(
   if (Number.isNaN(at.getTime())) return { ok: false, error: "Choose a valid date and time." };
   if (at.getTime() < Date.now() - 60_000) return { ok: false, error: "Pick a time in the future." };
 
-  execute("UPDATE social_posts SET status = 'scheduled', scheduled_at = ?, error = NULL, updated_at = ? WHERE id = ?", [
-    at.toISOString(),
-    new Date().toISOString(),
-    post.id,
-  ]);
+  const iso = at.toISOString();
+  const clash = one<{ id: string }>(
+    `SELECT id FROM social_posts
+     WHERE account_id = ? AND platform = ? AND scheduled_at = ? AND id <> ?
+       AND status IN ('scheduled', 'pending_review')`,
+    [accountId, post.platform, iso, post.id],
+  );
+  if (clash) {
+    const label = PLATFORM_CHANNELS.find((channel) => channel.platform === post.platform)?.label ?? post.platform;
+    return { ok: false, error: `${label} already has a post at that time — pick another slot.` };
+  }
+
+  try {
+    execute(
+      "UPDATE social_posts SET status = 'scheduled', scheduled_at = ?, error = NULL, updated_at = ? WHERE id = ?",
+      [iso, new Date().toISOString(), post.id],
+    );
+  } catch {
+    return { ok: false, error: "That time was just taken on this platform — pick another slot." };
+  }
   logAudit(
     accountId,
     post.workspace_id,
@@ -701,6 +723,9 @@ export async function publishSocialPost(
   );
   if (!post) return { ok: false, error: "Post not found." };
   if (post.status === "posted") return { ok: false, error: "That post already went out." };
+  if (post.status === "pending_review") {
+    return { ok: false, error: "Approve this post before publishing it." };
+  }
   if (!isPlatform(post.platform)) return { ok: false, error: "Unknown platform on this post." };
 
   const channel = PLATFORM_CHANNELS.find((item) => item.platform === post.platform);

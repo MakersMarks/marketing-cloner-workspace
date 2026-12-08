@@ -290,6 +290,28 @@ bundled binary. Rendered videos live in `.data/social/` and are streamed by
 - Video is silent caption footage. Voiceover would need a TTS provider; the local option is
   Piper, which is not installed here.
 
+## 17. Calendar and autopilot
+
+`src/lib/server/autopilot.ts` turns the social surface from on-demand into a weekly cadence.
+
+- `autopilot_settings` holds enabled, posts per week (1–21), require-approval, target workspace,
+  last run and last result. `content_slots` holds platform + weekday (1 = Monday) + UTC hour.
+- Enabling autopilot with no slots inserts seven defaults (X Mon/Wed/Fri 09:00, Facebook Tue/Thu
+  10:00, TikTok Wed/Sat 17:00 UTC). Slots can be added and removed individually.
+- `runAutopilot` counts posts already scheduled or awaiting approval in the next seven days and
+  only fills the deficit. It reuses unused research first and runs a research sweep only when the
+  idea queue is empty. Each story produces its three platform posts; each post takes the next free
+  slot for its platform, at least 20 minutes ahead.
+- With approval on, filled posts are `pending_review` and cannot publish until approved. With it
+  off they are `scheduled` and the ticker publishes them.
+- Runs are triggered by the in-process ticker at most every four hours per account, or manually with
+  `autopilot.run` (which works even while autopilot is paused). A run stamps `last_run_at` before it
+  spends anything, is single-flight per account, writes the true outcome to `last_result`, and retires
+  a story only when it actually produced a scheduled post.
+- Slots are unique per account, platform and minute. The index is created defensively at boot: if an
+  older database already contains a collision, the extra rows are released back to drafts instead of
+  failing startup. Manual scheduling checks the same rule and explains the conflict instead of erroring.
+
 ## 16. Brand onboarding
 
 `src/lib/server/brand.ts` turns a website into the context every generator already reads.

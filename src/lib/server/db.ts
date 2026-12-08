@@ -272,6 +272,28 @@ CREATE TABLE IF NOT EXISTS research_items (
   status TEXT NOT NULL DEFAULT 'new',
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS autopilot_settings (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+  enabled INTEGER NOT NULL DEFAULT 0,
+  posts_per_week INTEGER NOT NULL DEFAULT 3,
+  require_approval INTEGER NOT NULL DEFAULT 1,
+  workspace_id TEXT REFERENCES workspaces(id),
+  last_run_at TEXT,
+  last_result TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS content_slots (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  platform TEXT NOT NULL,
+  weekday INTEGER NOT NULL,
+  hour INTEGER NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  UNIQUE(account_id, platform, weekday, hour)
+);
+CREATE INDEX IF NOT EXISTS idx_slots_account ON content_slots(account_id, enabled);
+
 CREATE TABLE IF NOT EXISTS brand_profiles (
   account_id TEXT PRIMARY KEY REFERENCES accounts(id),
   website TEXT NOT NULL,
@@ -303,6 +325,39 @@ function migrate(db: DatabaseSync) {
   db.exec("PRAGMA foreign_keys = ON;");
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
+  ensureSlotIndex(db);
+}
+
+/**
+ * A unique slot index is what keeps two runs from booking the same minute. Older databases may
+ * already contain such a collision (nothing prevented it before), so build the index defensively:
+ * release the extra rows first, and never let index creation take the app down at boot.
+ */
+function ensureSlotIndex(db: DatabaseSync): void {
+  const index = `CREATE UNIQUE INDEX IF NOT EXISTS idx_posts_slot
+    ON social_posts(account_id, platform, scheduled_at)
+    WHERE scheduled_at IS NOT NULL AND status IN ('scheduled', 'pending_review')`;
+  try {
+    db.exec(index);
+    return;
+  } catch {
+    db.exec(`
+      UPDATE social_posts SET scheduled_at = NULL, status = 'draft'
+      WHERE id IN (
+        SELECT id FROM social_posts
+        WHERE scheduled_at IS NOT NULL AND status IN ('scheduled', 'pending_review')
+          AND rowid NOT IN (
+            SELECT MAX(rowid) FROM social_posts
+            WHERE scheduled_at IS NOT NULL AND status IN ('scheduled', 'pending_review')
+            GROUP BY account_id, platform, scheduled_at
+          )
+      )`);
+  }
+  try {
+    db.exec(index);
+  } catch (error) {
+    console.warn("Could not enforce one post per platform slot", error);
+  }
 }
 
 export function getDb(): DatabaseSync {

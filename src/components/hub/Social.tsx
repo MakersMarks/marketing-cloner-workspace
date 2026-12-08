@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AtSign,
   Clock,
@@ -30,8 +30,11 @@ const ICONS = {
   tiktok: Music2,
 } as const;
 
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
 const STATUS_TONE: Record<SocialPost["status"], string> = {
   draft: "bg-white/[0.06] text-[#c7dbd1]",
+  pending_review: "bg-amber-400/10 text-amber-200",
   scheduled: "bg-sky-400/10 text-sky-200",
   posted: "bg-emerald-400/10 text-emerald-200",
   blocked: "bg-amber-400/10 text-amber-200",
@@ -57,10 +60,38 @@ export function Social({ data, appFilter, mutate }: Props) {
   const [token, setToken] = useState("");
   const [when, setWhen] = useState<Record<string, string>>({});
   const [website, setWebsite] = useState(data.brand?.website ?? "");
+  const [postsPerWeek, setPostsPerWeek] = useState(String(data.autopilot.settings.postsPerWeek));
+  const [requireApproval, setRequireApproval] = useState(data.autopilot.settings.requireApproval);
+  const [slotPlatform, setSlotPlatform] = useState<SocialPlatform>("x");
+  const [slotWeekday, setSlotWeekday] = useState("1");
+  const [slotHour, setSlotHour] = useState("9");
+  const [autopilotWorkspace, setAutopilotWorkspace] = useState(
+    data.autopilot.settings.workspaceId ?? data.workspaces[0]?.id ?? "",
+  );
+
+  useEffect(() => {
+    setPostsPerWeek(String(data.autopilot.settings.postsPerWeek));
+    setRequireApproval(data.autopilot.settings.requireApproval);
+    setAutopilotWorkspace(data.autopilot.settings.workspaceId ?? data.workspaces[0]?.id ?? "");
+  }, [
+    data.autopilot.settings.postsPerWeek,
+    data.autopilot.settings.requireApproval,
+    data.autopilot.settings.workspaceId,
+    data.workspaces,
+  ]);
 
   const posts = data.social.posts.filter(
     (post) => appFilter === "all" || post.workspaceId === appFilter,
   );
+  const pending = data.autopilot.queued.filter((post) => post.status === "pending_review");
+  const upcoming = data.autopilot.queued
+    .filter((post) => post.scheduledAt)
+    .sort((a, b) => (a.scheduledAt ?? "").localeCompare(b.scheduledAt ?? ""));
+  const calendar = new Map<string, SocialPost[]>();
+  for (const post of upcoming) {
+    const day = (post.scheduledAt ?? "").slice(0, 10);
+    calendar.set(day, [...(calendar.get(day) ?? []), post]);
+  }
 
   async function run(key: string, payload: Record<string, unknown>) {
     setBusy(key);
@@ -213,6 +244,293 @@ export function Social({ data, appFilter, mutate }: Props) {
           succeeds. Page text is sent to your configured AI provider. It updates the shared voice
           profile and replaces the Brand knowledge entries; your own entries are kept.
         </p>
+      </Panel>
+
+      <Panel className="p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-white">Autopilot</h2>
+            <p className="mt-0.5 max-w-2xl text-[11px] leading-4 text-[#7d968b]">
+              Fills the next 7 days from your research and time slots.{" "}
+              {data.autopilot.settings.lastResult
+                ? `Last run ${data.autopilot.settings.lastRunAt ?? ""}: ${data.autopilot.settings.lastResult}`
+                : "Not run yet."}
+            </p>
+          </div>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+              data.autopilot.settings.enabled
+                ? "bg-emerald-400/10 text-emerald-200"
+                : "bg-white/[0.06] text-[#8fa79c]"
+            }`}
+          >
+            {data.autopilot.settings.enabled ? "On" : "Off"}
+          </span>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-end gap-3">
+          <label className="text-[10px] uppercase tracking-[0.14em] text-[#6f8579]">
+            Workspace
+            <select
+              value={autopilotWorkspace}
+              onChange={(event) => setAutopilotWorkspace(event.target.value)}
+              className="mt-1 block rounded-lg border border-white/10 bg-[#050806] px-2 py-1 text-[11px] text-[#c7dbd1] outline-none focus:border-emerald-300/40"
+            >
+              {data.workspaces.map((workspace) => (
+                <option key={workspace.id} value={workspace.id}>
+                  {workspace.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="text-[10px] uppercase tracking-[0.14em] text-[#6f8579]">
+            Posts / week
+            <input
+              type="number"
+              min={1}
+              max={21}
+              value={postsPerWeek}
+              onChange={(event) => setPostsPerWeek(event.target.value)}
+              className="mt-1 block w-20 rounded-lg border border-white/10 bg-[#050806] px-2 py-1 text-[11px] text-white outline-none focus:border-emerald-300/40"
+            />
+          </label>
+          <label className="flex items-center gap-1.5 pb-1.5 text-[11px] text-[#c7dbd1]">
+            <input
+              type="checkbox"
+              checked={requireApproval}
+              onChange={(event) => setRequireApproval(event.target.checked)}
+              className="h-3.5 w-3.5 accent-emerald-400"
+            />
+            Require my approval
+          </label>
+          <button
+            type="button"
+            disabled={busy === "autopilot-save"}
+            onClick={() =>
+              void run("autopilot-save", {
+                type: "autopilot.save",
+                enabled: !data.autopilot.settings.enabled,
+                postsPerWeek: Number(postsPerWeek),
+                requireApproval,
+                workspaceId: autopilotWorkspace || undefined,
+              })
+            }
+            className={`rounded-lg px-3 py-1.5 text-[11px] font-semibold transition disabled:opacity-60 ${
+              data.autopilot.settings.enabled
+                ? "border border-white/10 text-[#c7dbd1] hover:bg-white/[0.05]"
+                : "bg-emerald-400 text-[#04110b] hover:bg-emerald-300"
+            }`}
+          >
+            {busy === "autopilot-save"
+              ? "Saving…"
+              : data.autopilot.settings.enabled
+                ? "Pause autopilot"
+                : "Enable autopilot"}
+          </button>
+          <button
+            type="button"
+            disabled={busy === "autopilot-run"}
+            onClick={() => void run("autopilot-run", { type: "autopilot.run" })}
+            className="rounded-lg border border-white/10 px-3 py-1.5 text-[11px] font-medium text-[#c7dbd1] transition hover:bg-white/[0.05] disabled:opacity-60"
+          >
+            {busy === "autopilot-run" ? "Filling the week…" : "Run now"}
+          </button>
+        </div>
+
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <div>
+            <p className="text-[10px] uppercase tracking-[0.14em] text-[#6f8579]">
+              Time slots · UTC
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {data.autopilot.slots.length === 0 ? (
+                <span className="text-[11px] text-[#7d968b]">
+                  No slots yet. Enable autopilot or add one below.
+                </span>
+              ) : (
+                data.autopilot.slots.map((slot) => (
+                  <span
+                    key={slot.id}
+                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] ${
+                      slot.enabled
+                        ? "border-white/10 bg-white/[0.05] text-[#d7e8df]"
+                        : "border-white/5 text-[#6f8579]"
+                    }`}
+                  >
+                    {slot.platform === "x" ? "X" : slot.platform === "facebook" ? "FB" : "TT"}
+                    {" · "}
+                    {WEEKDAYS[slot.weekday - 1] ?? "?"}{" "}
+                    {String(slot.hour).padStart(2, "0")}:00
+                    <button
+                      type="button"
+                      aria-label="Remove slot"
+                      disabled={busy === `slot-${slot.id}`}
+                      onClick={() => void run(`slot-${slot.id}`, { type: "slot.remove", slotId: slot.id })}
+                      className="text-[#7d968b] transition hover:text-rose-300"
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))
+              )}
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <select
+                value={slotPlatform}
+                onChange={(event) => setSlotPlatform(event.target.value as SocialPlatform)}
+                className="rounded-lg border border-white/10 bg-[#050806] px-2 py-1 text-[11px] text-[#c7dbd1] outline-none"
+              >
+                <option value="x">X</option>
+                <option value="facebook">Facebook</option>
+                <option value="tiktok">TikTok</option>
+              </select>
+              <select
+                value={slotWeekday}
+                onChange={(event) => setSlotWeekday(event.target.value)}
+                className="rounded-lg border border-white/10 bg-[#050806] px-2 py-1 text-[11px] text-[#c7dbd1] outline-none"
+              >
+                {WEEKDAYS.map((day, index) => (
+                  <option key={day} value={index + 1}>
+                    {day}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min={0}
+                max={23}
+                value={slotHour}
+                onChange={(event) => setSlotHour(event.target.value)}
+                aria-label="Hour UTC"
+                className="w-16 rounded-lg border border-white/10 bg-[#050806] px-2 py-1 text-[11px] text-[#c7dbd1] outline-none"
+              />
+              <span className="text-[10px] text-[#6f8579]">:00 UTC</span>
+              <button
+                type="button"
+                disabled={busy === "slot-add"}
+                onClick={() =>
+                  void run("slot-add", {
+                    type: "slot.add",
+                    platform: slotPlatform,
+                    weekday: Number(slotWeekday),
+                    hour: Number(slotHour),
+                  })
+                }
+                className="rounded-lg bg-emerald-400/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 transition hover:bg-emerald-400/25 disabled:opacity-60"
+              >
+                Add slot
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-[10px] uppercase tracking-[0.14em] text-[#6f8579]">
+              Waiting for approval · {pending.length}
+            </p>
+            <div className="mt-1.5 space-y-2">
+              {pending.length === 0 ? (
+                <span className="text-[11px] text-[#7d968b]">Nothing waiting.</span>
+              ) : (
+                pending.map((post) => (
+                  <div
+                    key={post.id}
+                    className="rounded-xl border border-white/[0.07] bg-black/20 p-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] uppercase tracking-[0.14em] text-[#8fa79c]">
+                        {post.platform} ·{" "}
+                        {post.scheduledAt
+                          ? new Date(post.scheduledAt).toISOString().slice(5, 16).replace("T", " ")
+                          : "no slot"}{" "}
+                        UTC
+                      </span>
+                      <div className="flex gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busy === `approve-${post.id}`}
+                          onClick={() =>
+                            void run(`approve-${post.id}`, {
+                              type: "social.approve",
+                              postId: post.id,
+                            })
+                          }
+                          className="rounded-lg bg-emerald-400/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-400/25 disabled:opacity-60"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy === `discard-${post.id}`}
+                          onClick={() =>
+                            void run(`discard-${post.id}`, {
+                              type: "social.discard",
+                              postId: post.id,
+                            })
+                          }
+                          className="rounded-lg border border-white/10 px-2 py-0.5 text-[10px] text-[#8fa79c] transition hover:text-rose-200 disabled:opacity-60"
+                        >
+                          Discard
+                        </button>
+                      </div>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-[#c7dbd1]">
+                      {post.body}
+                    </p>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 border-t border-white/[0.06] pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[10px] uppercase tracking-[0.14em] text-[#6f8579]">
+              Next 7 days · {upcoming.length} post{upcoming.length === 1 ? "" : "s"}
+            </p>
+            {pending.length > 0 && (
+              <button
+                type="button"
+                disabled={busy === "approve-all"}
+                onClick={() => void run("approve-all", { type: "autopilot.approveAll" })}
+                className="rounded-lg bg-emerald-400/15 px-2.5 py-1 text-[10px] font-semibold text-emerald-200 transition hover:bg-emerald-400/25 disabled:opacity-60"
+              >
+                {busy === "approve-all" ? "Approving…" : `Approve all ${pending.length}`}
+              </button>
+            )}
+          </div>
+          {calendar.size === 0 ? (
+            <span className="mt-1 block text-[11px] text-[#7d968b]">
+              Nothing scheduled in the next week yet.
+            </span>
+          ) : (
+            <div className="mt-2 space-y-2">
+              {Array.from(calendar.entries()).map(([day, items]) => (
+                <div key={day} className="flex flex-wrap items-start gap-2">
+                  <span className="w-28 shrink-0 text-[10px] uppercase tracking-[0.14em] text-[#8fa79c]">
+                    {new Date(`${day}T00:00:00Z`).toUTCString().slice(0, 11)}
+                  </span>
+                  <div className="flex flex-1 flex-wrap gap-1">
+                    {items.map((post) => (
+                      <span
+                        key={post.id}
+                        className={`rounded-full border px-2 py-0.5 text-[10px] ${
+                          post.status === "pending_review"
+                            ? "border-amber-300/25 bg-amber-400/10 text-amber-100"
+                            : "border-white/10 bg-white/[0.04] text-[#d7e8df]"
+                        }`}
+                      >
+                        {(post.scheduledAt ?? "").slice(11, 16)}{" "}
+                        {post.platform === "x" ? "X" : post.platform === "facebook" ? "FB" : "TT"}
+                        {post.status === "pending_review" ? " · review" : ""}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </Panel>
 
       <div className="grid gap-3 sm:grid-cols-3">
