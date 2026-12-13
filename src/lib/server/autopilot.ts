@@ -2,13 +2,19 @@ import { all, execute, one, transaction } from "./db";
 import { newId } from "./crypto";
 import { logAudit } from "./guard";
 import { runResearch } from "./research";
-import { composeSocialPosts, type ActionOutcome } from "./social";
+import {
+  composeSocialPosts,
+  makeVideoForStory,
+  renderSocialVideoAction,
+  type ActionOutcome,
+} from "./social";
+import { renderSocialCarousel } from "./graphics";
 import type { SocialPlatform } from "@/lib/types";
 
 const HORIZON_DAYS = 7;
 const MIN_LEAD_MINUTES = 20;
 const MAX_STORIES_PER_RUN = 2;
-const PLATFORMS: SocialPlatform[] = ["x", "facebook", "tiktok"];
+const PLATFORMS: SocialPlatform[] = ["x", "facebook", "tiktok", "instagram", "youtube"];
 
 const DEFAULT_SLOTS: { platform: SocialPlatform; weekday: number; hour: number }[] = [
   { platform: "x", weekday: 1, hour: 9 },
@@ -18,6 +24,9 @@ const DEFAULT_SLOTS: { platform: SocialPlatform; weekday: number; hour: number }
   { platform: "facebook", weekday: 4, hour: 10 },
   { platform: "tiktok", weekday: 3, hour: 17 },
   { platform: "tiktok", weekday: 6, hour: 17 },
+  { platform: "instagram", weekday: 2, hour: 11 },
+  { platform: "instagram", weekday: 5, hour: 11 },
+  { platform: "youtube", weekday: 5, hour: 15 },
 ];
 
 /** One in-flight run per account: the ticker and a manual run must not overlap. */
@@ -28,6 +37,7 @@ export type AutopilotRow = {
   enabled: number;
   posts_per_week: number;
   require_approval: number;
+  auto_video: number;
   workspace_id: string | null;
   last_run_at: string | null;
   last_result: string | null;
@@ -44,7 +54,7 @@ export type SlotRow = {
 
 export function ensureAutopilot(accountId: string): AutopilotRow {
   const existing = one<AutopilotRow>(
-    "SELECT account_id, enabled, posts_per_week, require_approval, workspace_id, last_run_at, last_result, updated_at FROM autopilot_settings WHERE account_id = ?",
+    "SELECT account_id, enabled, posts_per_week, require_approval, auto_video, workspace_id, last_run_at, last_result, updated_at FROM autopilot_settings WHERE account_id = ?",
     [accountId],
   );
   if (existing) return existing;
@@ -56,8 +66,8 @@ export function ensureAutopilot(accountId: string): AutopilotRow {
   const now = new Date().toISOString();
   execute(
     `INSERT INTO autopilot_settings
-      (account_id, enabled, posts_per_week, require_approval, workspace_id, last_run_at, last_result, updated_at)
-     VALUES (?, 0, 3, 1, ?, NULL, NULL, ?)`,
+      (account_id, enabled, posts_per_week, require_approval, auto_video, workspace_id, last_run_at, last_result, updated_at)
+     VALUES (?, 0, 3, 1, 0, ?, NULL, NULL, ?)`,
     [accountId, workspace?.id ?? null, now],
   );
   return {
@@ -65,6 +75,7 @@ export function ensureAutopilot(accountId: string): AutopilotRow {
     enabled: 0,
     posts_per_week: 3,
     require_approval: 1,
+    auto_video: 0,
     workspace_id: workspace?.id ?? null,
     last_run_at: null,
     last_result: null,
@@ -81,6 +92,22 @@ export function slotsFor(accountId: string, onlyEnabled = true): SlotRow[] {
   );
 }
 
+/** Demo accounts hold seeded records, so nothing may publish from them. */
+function holdsSampleData(accountId: string): boolean {
+  return Boolean(
+    one<{ is_sample: number }>("SELECT is_sample FROM accounts WHERE id = ?", [accountId])?.is_sample,
+  );
+}
+
+/** The brand name Autopilot drafts for. Empty until a site has been analysed. */
+function brandName(accountId: string): string | null {
+  const row = one<{ name: string }>(
+    "SELECT name FROM brand_profiles WHERE account_id = ? AND TRIM(COALESCE(name, '')) <> ''",
+    [accountId],
+  );
+  return row?.name ?? null;
+}
+
 function stampRun(accountId: string, result: string): void {
   execute("UPDATE autopilot_settings SET last_run_at = ?, last_result = ? WHERE account_id = ?", [
     new Date().toISOString(),
@@ -92,11 +119,30 @@ function stampRun(accountId: string, result: string): void {
 export function saveAutopilot(
   accountId: string,
   actor: string,
-  input: { enabled?: boolean; postsPerWeek?: number; requireApproval?: boolean; workspaceId?: string },
+  input: {
+    enabled?: boolean;
+    postsPerWeek?: number;
+    requireApproval?: boolean;
+    workspaceId?: string;
+    autoVideo?: boolean;
+  },
 ): ActionOutcome {
   const settings = ensureAutopilot(accountId);
 
   const enabled = typeof input.enabled === "boolean" ? input.enabled : Boolean(settings.enabled);
+  if (enabled && holdsSampleData(accountId)) {
+    return {
+      ok: false,
+      error: "This account still holds sample data. Remove the sample data before Autopilot can run.",
+    };
+  }
+  // A weekly schedule with no brand would write posts about a business we cannot name.
+  if (enabled && !brandName(accountId)) {
+    return {
+      ok: false,
+      error: "Analyse your own site in Brand first. Autopilot needs the business it writes for.",
+    };
+  }
   const postsPerWeek =
     typeof input.postsPerWeek === "number" && Number.isFinite(input.postsPerWeek)
       ? Math.min(21, Math.max(1, Math.round(input.postsPerWeek)))
@@ -105,6 +151,7 @@ export function saveAutopilot(
     typeof input.requireApproval === "boolean"
       ? input.requireApproval
       : Boolean(settings.require_approval);
+  const autoVideo = typeof input.autoVideo === "boolean" ? input.autoVideo : Boolean(settings.auto_video);
 
   let workspaceId = settings.workspace_id;
   if (input.workspaceId) {
@@ -118,12 +165,13 @@ export function saveAutopilot(
 
   execute(
     `UPDATE autopilot_settings
-     SET enabled = ?, posts_per_week = ?, require_approval = ?, workspace_id = ?, updated_at = ?
+     SET enabled = ?, posts_per_week = ?, require_approval = ?, auto_video = ?, workspace_id = ?, updated_at = ?
      WHERE account_id = ?`,
     [
       enabled ? 1 : 0,
       postsPerWeek,
       requireApproval ? 1 : 0,
+      autoVideo ? 1 : 0,
       workspaceId,
       new Date().toISOString(),
       accountId,
@@ -161,7 +209,7 @@ export function addSlot(
   input: { platform: string; weekday: number; hour: number },
 ): ActionOutcome {
   if (!PLATFORMS.includes(input.platform as SocialPlatform)) {
-    return { ok: false, error: "Choose X, Facebook or TikTok." };
+    return { ok: false, error: "Choose X, Facebook, TikTok, Instagram or YouTube." };
   }
   const weekday = Math.round(input.weekday);
   const hour = Math.round(input.hour);
@@ -254,6 +302,22 @@ export async function runAutopilot(
     const settings = ensureAutopilot(accountId);
     if (!settings.enabled && !options.force) return { ok: true, message: "Autopilot is paused." };
 
+    if (holdsSampleData(accountId)) {
+      return {
+        ok: false,
+        error: "Autopilot is off while this account holds sample data. Remove the sample data to continue.",
+      };
+    }
+
+    // No brand, no posts: a draft must know the business before it claims anything.
+    const brand = brandName(accountId);
+    if (!brand) {
+      return {
+        ok: false,
+        error: "Autopilot needs your brand. Analyse your own site in Brand first, then switch it on.",
+      };
+    }
+
     // Stamp immediately: a crashed or failed run must not trigger the ticker every 20 seconds.
     stampRun(accountId, "Run started");
 
@@ -341,6 +405,7 @@ export async function runAutopilot(
 
     let assigned = 0;
     const problems: string[] = [];
+    const mediaProblems: string[] = [];
 
     for (const idea of research) {
       if (assigned >= deficit) break;
@@ -359,15 +424,17 @@ export async function runAutopilot(
         continue;
       }
 
+      // One draft per platform, so this must never be smaller than the channel count.
       const drafts = all<{ id: string; platform: string }>(
         `SELECT id, platform FROM social_posts
          WHERE account_id = ? AND research_id = ? AND status = 'draft' AND scheduled_at IS NULL
-         ORDER BY created_at DESC LIMIT 3`,
-        [accountId, idea.id],
+         ORDER BY created_at DESC LIMIT ?`,
+        [accountId, idea.id, PLATFORMS.length],
       );
 
       let assignedForIdea = 0;
       const assignedBefore = assigned;
+      const queued: { id: string; platform: string }[] = [];
       try {
         transaction(() => {
           for (const draft of drafts) {
@@ -384,6 +451,7 @@ export async function runAutopilot(
             );
             assigned += 1;
             assignedForIdea += 1;
+            queued.push({ id: draft.id, platform: draft.platform });
           }
 
           // Never leave orphan drafts behind for platforms we could not place.
@@ -406,6 +474,23 @@ export async function runAutopilot(
       if (assignedForIdea > 0) {
         execute("UPDATE research_items SET status = 'used' WHERE id = ?", [idea.id]);
       }
+
+      // Render the media now, so nobody has to press a button before the slot publishes it.
+      for (const item of queued) {
+        const media =
+          item.platform === "tiktok" || item.platform === "youtube"
+            ? await renderSocialVideoAction(accountId, "Autopilot", item.id)
+            : renderSocialCarousel(accountId, "Autopilot", item.id);
+        if (!media.ok) {
+          // Say it on the run and on the post: the slot would otherwise fail with nobody watching.
+          mediaProblems.push(`${item.platform}: ${media.error}`);
+          execute("UPDATE social_posts SET error = ?, updated_at = ? WHERE id = ?", [
+            `Media not rendered: ${media.error}`.slice(0, 400),
+            new Date().toISOString(),
+            item.id,
+          ]);
+        }
+      }
     }
 
     if (assigned === 0) {
@@ -414,9 +499,33 @@ export async function runAutopilot(
       return { ok: false, error: message };
     }
 
+    // One video for the newest story, when the owner asked for it. Only a story with no video yet
+    // and no older than three days is used, so a run cannot re-render the same clip every time.
+    let videoNote = "";
+    if (settings.auto_video) {
+      const newest = one<{ id: string; created_at: string; media: string | null }>(
+        `SELECT r.id, r.created_at,
+           (SELECT p.media_path FROM social_posts p
+             WHERE p.research_id = r.id AND p.media_path IS NOT NULL LIMIT 1) AS media
+         FROM research_items r WHERE r.account_id = ? ORDER BY r.created_at DESC LIMIT 1`,
+        [accountId],
+      );
+      const fresh = newest && Date.now() - Date.parse(newest.created_at) < 3 * 24 * 60 * 60 * 1000;
+      if (newest && fresh && !newest.media) {
+        const video = await makeVideoForStory(accountId, "Autopilot", newest.id);
+        videoNote = video.ok ? ` · video: ${video.message}` : ` · video failed: ${video.error}`;
+      } else if (newest && newest.media) {
+        videoNote = " · video already made for the newest story";
+      }
+    }
+
     const message = `Queued ${assigned} post${assigned === 1 ? "" : "s"} for ${workspace.name}${
       settings.require_approval ? " · awaiting your approval" : ""
-    }`;
+    }${
+      mediaProblems.length > 0
+        ? ` · ${mediaProblems.length} media render${mediaProblems.length === 1 ? "" : "s"} failed (${mediaProblems[0]})`
+        : ""
+    }${videoNote}`;
     stampRun(accountId, message);
     logAudit(accountId, workspace.id, message, actor || "Autopilot", "auto", null);
     return { ok: true, message };

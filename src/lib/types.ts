@@ -202,6 +202,10 @@ export type DeliveryInfo = {
 
 export type Bootstrap = {
   user: { id: string; name: string; email: string };
+  /** True when the app opens without a sign-in step (owner-only mode). */
+  singleUser: boolean;
+  /** True when the records were seeded as examples, not real customers. */
+  sampleData: boolean;
   account: { id: string; name: string };
   workspaces: Workspace[];
   contacts: Contact[];
@@ -237,9 +241,31 @@ export type BrandProfile = {
   pages: string[];
   provider: string;
   analyzedAt: string;
+  /** Language every post is written in. Empty means English. */
+  language: string;
+  /** Colour read from the analysed site. Absent until a site with colour is read. */
+  colors?: { primary: string };
 };
 
-export type SocialPlatform = "x" | "facebook" | "tiktok";
+export type SocialPlatform =
+  | "x"
+  | "facebook"
+  | "tiktok"
+  | "instagram"
+  | "youtube"
+  | "linkedin"
+  | "pinterest"
+  | "google_business";
+
+/** One connection input a platform needs from the owner. */
+export type ChannelField = {
+  key: "handle" | "externalId" | "token" | "refreshToken" | "clientId" | "clientSecret";
+  label: string;
+  placeholder: string;
+  secret?: boolean;
+  optional?: boolean;
+  hint?: string;
+};
 
 export type SocialAccount = {
   id: string;
@@ -265,6 +291,8 @@ export type SocialPost = {
   status: SocialPostStatus;
   mediaUrl?: string;
   cardUrl?: string;
+  /** Up to five PNG carousel cards, in order. */
+  cardUrls?: string[];
   scheduledAt?: string;
   postedAt?: string;
   externalUrl?: string;
@@ -286,16 +314,30 @@ export type ResearchItem = {
 export type SocialChannel = {
   platform: SocialPlatform;
   label: string;
+  /** Two-letter label for the calendar and slot chips. */
+  short: string;
   limit: number;
   connected: boolean;
   handle?: string;
+  /** Days until the stored token stops working, when the platform reports an expiry. */
+  expiresIn?: number;
   note: string;
+  /** True when the channel publishes a rendered vertical video. */
+  video: boolean;
+  /** Link to the platform's own publishing documentation. */
+  docs: string;
+  /** Steps the owner must take once, in order. */
+  setup: string[];
+  /** Inputs this card shows. */
+  fields: ChannelField[];
 };
 
 export type AutopilotSettings = {
   enabled: boolean;
   postsPerWeek: number;
   requireApproval: boolean;
+  /** Make one video for a fresh story on every run, with nobody watching. */
+  autoVideo: boolean;
   workspaceId?: string;
   lastRunAt?: string;
   lastResult?: string;
@@ -316,10 +358,41 @@ export type AutopilotInfo = {
   queued: SocialPost[];
 };
 
+export type RadarHit = {
+  id: string;
+  term: string;
+  source: string;
+  title: string;
+  url: string;
+  author: string;
+  summary: string;
+  score: number;
+  publishedAt?: string;
+  createdAt: string;
+};
+
+export type RadarTerm = {
+  id: string;
+  term: string;
+  kind: "brand" | "competitor" | "topic";
+};
+
+export type HookVariant = {
+  id: string;
+  researchId: string;
+  hook: string;
+  score: number;
+};
+
 export type SocialInfo = {
   channels: SocialChannel[];
   posts: SocialPost[];
   research: ResearchItem[];
+  /** Live conversation hits from keyless public sources. */
+  radar: { terms: RadarTerm[]; hits: RadarHit[] };
+  /** Latest hook variants, newest story first. */
+  hooks: HookVariant[];
+  webhookUrl: string | null;
   videoEnabled: boolean;
   feeds: string[];
 };
@@ -337,6 +410,49 @@ export type HubTab =
   | "journeys"
   | "studio"
   | "social"
+  | "inbox"
+  | "results"
+  | "library"
+  | "engage"
+  | "intel"
+  | "traffic"
   | "guardrails";
+
+export type SiteSummary = {
+  workspaceId: string;
+  domain: string;
+  key: string;
+  scriptUrl: string;
+  snippet: string;
+  bestTimes?: { label: string; pageviews: number; days: number }[];
+  bestTimeNote?: string;
+  days: number;
+  receiving: boolean;
+  lastEventAt: string | null;
+  totals: {
+    visitors: number;
+    pageviews: number;
+    sessions: number;
+    returningVisitors: number;
+    clicks: number;
+    avgSeconds: number;
+  };
+  live: { visitors: number; pageviews: number; windowMinutes: number };
+  daily: { date: string; visitors: number; pageviews: number }[];
+  pages: { path: string; title: string; views: number; visitors: number; avgSeconds: number }[];
+  sources: { source: string; visitors: number }[];
+  places: { place: string; kind: "country" | "zone" | "unknown"; visitors: number }[];
+  devices: { device: string; visitors: number }[];
+  clicks: { label: string; count: number }[];
+  recent: {
+    path: string;
+    title: string;
+    source: string;
+    place: string;
+    device: string;
+    kind: string;
+    at: string;
+  }[];
+};
 
 export type Mutate = (payload: Record<string, unknown>) => Promise<ApiResult | null>;

@@ -236,6 +236,10 @@ CREATE TABLE IF NOT EXISTS social_accounts (
   handle TEXT NOT NULL,
   external_id TEXT NOT NULL DEFAULT '',
   access_token TEXT NOT NULL DEFAULT '',
+  refresh_token TEXT NOT NULL DEFAULT '',
+  client_id TEXT NOT NULL DEFAULT '',
+  client_secret TEXT NOT NULL DEFAULT '',
+  expires_at TEXT,
   status TEXT NOT NULL DEFAULT 'connected',
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
@@ -256,6 +260,8 @@ CREATE TABLE IF NOT EXISTS social_posts (
   external_url TEXT,
   media_path TEXT,
   card_path TEXT,
+  cards_json TEXT,
+  public_key TEXT,
   error TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -306,8 +312,48 @@ CREATE TABLE IF NOT EXISTS brand_profiles (
   offers_json TEXT NOT NULL DEFAULT '[]',
   pages_json TEXT NOT NULL DEFAULT '[]',
   provider TEXT NOT NULL,
-  analyzed_at TEXT NOT NULL
+  analyzed_at TEXT NOT NULL,
+  colors_json TEXT
 );
+CREATE TABLE IF NOT EXISTS radar_terms (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  workspace_id TEXT REFERENCES workspaces(id),
+  term TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'topic',
+  created_at TEXT NOT NULL,
+  UNIQUE(account_id, term)
+);
+CREATE TABLE IF NOT EXISTS radar_hits (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  term TEXT NOT NULL,
+  source TEXT NOT NULL,
+  title TEXT NOT NULL,
+  url TEXT NOT NULL,
+  author TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  score INTEGER NOT NULL DEFAULT 50,
+  published_at TEXT,
+  used INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  UNIQUE(account_id, url)
+);
+CREATE TABLE IF NOT EXISTS hook_variants (
+  id TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  research_id TEXT NOT NULL,
+  hook TEXT NOT NULL,
+  score INTEGER NOT NULL DEFAULT 50,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS integration_settings (
+  account_id TEXT PRIMARY KEY REFERENCES accounts(id),
+  webhook_url TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_radar_hits_account ON radar_hits(account_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_hook_variants_research ON hook_variants(account_id, research_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_contacts_account ON contacts(account_id);
 CREATE INDEX IF NOT EXISTS idx_social_posts_due ON social_posts(status, scheduled_at);
 CREATE INDEX IF NOT EXISTS idx_social_posts_account ON social_posts(account_id, created_at);
@@ -327,6 +373,24 @@ function migrate(db: DatabaseSync) {
   db.exec("PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
   ensureColumn(db, "social_posts", "card_path", "TEXT");
+  ensureColumn(db, "social_posts", "cards_json", "TEXT");
+  // Instagram fetches the card and the video itself, so each post needs an unguessable public key.
+  ensureColumn(db, "social_posts", "public_key", "TEXT");
+  ensureColumn(db, "social_accounts", "refresh_token", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "social_accounts", "client_id", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "social_accounts", "client_secret", "TEXT NOT NULL DEFAULT ''");
+  ensureColumn(db, "social_accounts", "expires_at", "TEXT");
+  ensureColumn(db, "brand_profiles", "colors_json", "TEXT");
+  ensureColumn(db, "brand_profiles", "language", "TEXT NOT NULL DEFAULT ''");
+  // Autopilot can also make one video per fresh story, with nobody watching.
+  ensureColumn(db, "autopilot_settings", "auto_video", "INTEGER NOT NULL DEFAULT 0");
+  const sampleFlagAdded = ensureColumn(db, "accounts", "is_sample", "INTEGER NOT NULL DEFAULT 0");
+  // Two roles only: owners manage access and keys, editors write and schedule.
+  ensureColumn(db, "users", "role", "TEXT NOT NULL DEFAULT 'owner'");
+  // The seeded demo account says so in the UI. This is stored, not guessed from its name.
+  // Flag it once, when an older database first gets the column. Running this on every start
+  // would undo "Remove sample data" and lock a used demo account out of Autopilot for good.
+  if (sampleFlagAdded) db.exec("UPDATE accounts SET is_sample = 1 WHERE id = 'acc_demo'");
   ensureSlotIndex(db);
 }
 
@@ -335,11 +399,13 @@ function migrate(db: DatabaseSync) {
  * already contain such a collision (nothing prevented it before), so build the index defensively:
  * release the extra rows first, and never let index creation take the app down at boot.
  */
-function ensureColumn(db: DatabaseSync, table: string, column: string, type: string): void {
+function ensureColumn(db: DatabaseSync, table: string, column: string, type: string): boolean {
   const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
   if (!columns.some((entry) => entry.name === column)) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    return true;
   }
+  return false;
 }
 
 function ensureSlotIndex(db: DatabaseSync): void {

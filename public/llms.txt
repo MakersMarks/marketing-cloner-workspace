@@ -1,0 +1,88 @@
+# Marketing AI
+
+> Self-hosted marketing workspace: one contact record across every site and app, event-driven
+> journeys, brand-voice drafts with human review, and social publishing to five channels.
+
+Marketing AI is a single Next.js app with a SQLite database. It runs with no paid service: drafting
+uses Groq's free tier when `GROQ_API_KEY` is set, email uses Brevo's free tier when `BREVO_API_KEY`
+is set, and social research reads public feeds and public search endpoints with no key.
+
+All numbers and records in the product come from the database. The product never shows mock,
+invented or placeholder data. A demo account is labelled "sample data" and the owner can remove
+every sample record with one button.
+
+Links here are relative to the origin of this file (`APP_URL` on the server).
+
+## Pages
+
+- [Workspace](/): the app. It opens with no sign-in in the default single-user mode
+  (`AUTH_MODE=single`). Set `AUTH_MODE=multi` to require email and password.
+- [Sign in](/login): email and password. Also the entry point for the demo workspace.
+- [Create account](/signup): makes an isolated account with its own workspaces. New accounts start
+  with sample data and the same removal button.
+- [Event ingestion API](/api/v1/events): the only public write endpoint.
+
+## Workspace sections
+
+These are tabs inside the single-page workspace, not separate URLs.
+
+- **Overview** — live counts, the agent queue, the unified pipeline and the review inbox.
+- **Signals** — contacts and intent events from every workspace, with one record per email.
+  A contact shows its stage, intent score and the apps it appears in.
+- **Journeys** — trigger sequences with waits, rules, branches, sends and goals. A journey sends
+  only while it is live. Test runs simulate delivery and never call the email provider.
+- **Studio** — brand voice, knowledge, banned phrases, drafts and the claim and phrasing checks
+  that run before a draft can be approved.
+- **Social** — research from public feeds, five-platform drafts, hook testing, live radar, post
+  cards, vertical video, the weekly autopilot, connections and the outbound webhook.
+- **Guardrails** — credit budget, pause threshold, review rules and the audit trail.
+
+## Social publishing
+
+One story produces five posts: X, Facebook Page, TikTok, Instagram and YouTube Shorts. TikTok,
+Instagram and YouTube also get a 1080x1920 caption video. X, Facebook and Instagram get five
+1080x1350 cards. Autopilot queues posts on a weekly schedule and renders the media as it queues.
+
+What each channel needs, and its real limits:
+
+- **X** — an access token. The free posting tier no longer exists; posting is pay-per-use.
+- **Facebook Page** — a Page access token with `pages_manage_posts`. Your own Page needs no app
+  review.
+- **TikTok** — an access token. An unaudited app can upload, but the video is forced to
+  `SELF_ONLY`, so public posting needs an app audit.
+- **Instagram** — a professional account linked to a Facebook Page, a Meta app with
+  `instagram_basic`, `instagram_content_publish` and `pages_show_list`, a long-lived token and the
+  numeric Instagram user ID. Publishing needs `PUBLIC_BASE_URL` set to a public https address,
+  because Meta fetches the images and video itself.
+- **YouTube Shorts** — a Google Cloud project with the YouTube Data API v3, an OAuth client and a
+  refresh token with the `youtube.upload` scope. An unaudited project in Testing mode can upload,
+  but Google may keep the video private; the app reports the real privacy.
+
+Account creation on these platforms is manual. The platforms require human verification, so the
+app connects accounts you created yourself and never signs up on your behalf.
+
+## Event ingestion API
+
+`POST /api/v1/events` records a contact event, updates the contact's intent score and starts any
+journey that matches the event type. Send the workspace API key as `Authorization: Bearer <key>`
+or `x-api-key: <key>`.
+
+```json
+{ "email": "person@example.com", "type": "purchase", "label": "Bought the annual plan", "value": 240 }
+```
+
+Only `email` and `type` are required. The response carries `contactId`, `workspace`, `event` and
+`enrolled` (the number of journeys started). Errors are `401` for a missing or invalid key, `400`
+for a bad body, and `429` above 120 requests a minute per key. CORS is open, and `OPTIONS` answers
+`204`. The key belongs to a workspace, and its page shows the key under Guardrails.
+
+## Operational facts
+
+- Data lives in the SQLite file at `DATABASE_PATH`, by default `.data/marketing-ai.db`.
+- Sessions are scrypt-hashed passwords and signed cookies. Tokens for social accounts stay on the
+  server and never reach the browser.
+- Credits cap model use. The agent queue pauses at the owner's threshold, and every send, approval
+  and agent run writes an audit entry.
+- Instagram and YouTube publishing are implemented and return the platform's real error text. A
+  real publish needs the owner's Meta or Google credentials; without them the post is blocked with
+  the reason.

@@ -4,13 +4,13 @@ import { useState } from "react";
 import {
   Check,
   Copy,
-  CreditCard,
   RefreshCw,
   ShieldCheck,
   X,
 } from "lucide-react";
 import type { Bootstrap, Mutate } from "@/lib/types";
-import { AppBadge, Meter, Panel, SectionHead } from "./ui";
+import { AppBadge, Panel, SectionHead } from "./ui";
+import { Team } from "./Team";
 
 type Props = {
   data: Bootstrap;
@@ -28,43 +28,14 @@ const AUDIT_TONE: Record<string, string> = {
 };
 
 export function Guardrails({ data, mutate }: Props) {
-  const [threshold, setThreshold] = useState(data.guardrails.threshold);
   const [busy, setBusy] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<Record<string, boolean>>({});
   const [copied, setCopied] = useState<string | null>(null);
-
-  const used = data.analytics.creditsUsed;
-  const cap = data.analytics.creditsCap;
-  const pct = Math.min(100, Math.round((used / Math.max(1, cap)) * 100));
-  const remaining = Math.max(0, cap - used);
-  const weekly = data.analytics.series.credits.reduce((sum, value) => sum + value, 0);
-  const projected = Math.round(used + (weekly / 7) * data.analytics.resetInDays);
-  const atThreshold = data.guardrails.pauseEnabled && pct >= data.guardrails.threshold;
 
   async function copy(value: string, key: string) {
     await navigator.clipboard.writeText(value);
     setCopied(key);
     window.setTimeout(() => setCopied(null), 1800);
-  }
-
-  async function saveBudget() {
-    setBusy("budget");
-    await mutate({
-      type: "guardrails",
-      threshold,
-      pauseEnabled: data.guardrails.pauseEnabled,
-    });
-    setBusy(null);
-  }
-
-  async function togglePause() {
-    setBusy("pause");
-    await mutate({
-      type: "guardrails",
-      pauseEnabled: !data.guardrails.pauseEnabled,
-      threshold,
-    });
-    setBusy(null);
   }
 
   async function toggleRule(id: string, enabled: boolean) {
@@ -74,18 +45,6 @@ export function Guardrails({ data, mutate }: Props) {
       rules: data.rules.map((rule) => ({
         id: rule.id,
         enabled: rule.id === id ? !enabled : rule.enabled,
-      })),
-    });
-    setBusy(null);
-  }
-
-  async function toggleCap(workspaceId: string, enabled: boolean) {
-    setBusy(`cap-${workspaceId}`);
-    await mutate({
-      type: "guardrails",
-      caps: data.guardrails.caps.map((entry) => ({
-        workspaceId: entry.workspaceId,
-        enabled: entry.workspaceId === workspaceId ? !enabled : entry.enabled,
       })),
     });
     setBusy(null);
@@ -103,8 +62,8 @@ export function Guardrails({ data, mutate }: Props) {
     <div className="space-y-5">
       <SectionHead
         eyebrow="Trust layer"
-        title="Spend, claims and access."
-        note="Budgets, checkout rules and review gates are enforced in the API, not the interface. Every mutation writes an audit entry."
+        title="Claims, rules and access."
+        note="Checkout rules and review gates are enforced in the API, not the interface. Every mutation writes an audit entry."
         action={
           <a
             href="/api/usage/export"
@@ -114,161 +73,6 @@ export function Guardrails({ data, mutate }: Props) {
           </a>
         }
       />
-
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Panel className="p-4">
-          <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[#7d968b]">
-            Credit budget
-          </p>
-          <p className="mt-2 text-2xl font-semibold text-white">
-            {used.toLocaleString()}
-            <span className="ml-1 text-xs font-normal text-[#5f7a6d]">
-              / {cap.toLocaleString()}
-            </span>
-          </p>
-          <Meter value={pct} className="mt-2.5" />
-          <p className="mt-2 text-[10px] text-[#7d968b]">
-            {remaining.toLocaleString()} remaining · resets in {data.analytics.resetInDays} days
-          </p>
-        </Panel>
-        <Panel className="p-4">
-          <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[#7d968b]">
-            Projected by reset
-          </p>
-          <p className="mt-2 text-2xl font-semibold text-white">{projected.toLocaleString()}</p>
-          <p className="mt-1 text-[10px] leading-4 text-[#7d968b]">
-            Based on the last seven days of recorded spend.
-          </p>
-          <span
-            className={`mt-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-medium ${
-              projected > cap
-                ? "bg-amber-400/10 text-amber-200"
-                : "bg-emerald-400/10 text-emerald-200"
-            }`}
-          >
-            {projected > cap ? "Over budget at this pace" : "Inside budget at this pace"}
-          </span>
-        </Panel>
-        <Panel className={`p-4 ${atThreshold ? "border-amber-300/30 bg-amber-400/[0.04]" : ""}`}>
-          <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-[#7d968b]">
-            Agent pause
-          </p>
-          <p className="mt-2 flex items-center gap-2 text-2xl font-semibold text-white">
-            {data.guardrails.pauseEnabled ? "Armed" : "Off"}
-            <span
-              className={`h-2 w-2 rounded-full ${
-                atThreshold ? "bg-amber-300" : data.guardrails.pauseEnabled ? "bg-emerald-300" : "bg-[#5f7a6d]"
-              }`}
-            />
-          </p>
-          <p className="mt-1 text-[10px] leading-4 text-[#7d968b]">
-            {atThreshold
-              ? `Paused now at ${pct}% · threshold ${data.guardrails.threshold}%`
-              : `Pauses new work at ${data.guardrails.threshold}% of the budget.`}
-          </p>
-          <button
-            type="button"
-            disabled={busy === "pause"}
-            onClick={() => void togglePause()}
-            className="mt-2.5 w-full rounded-lg border border-white/10 px-2.5 py-1.5 text-[10px] font-medium text-[#d7e8df] transition hover:border-emerald-300/30 hover:text-white disabled:opacity-50"
-          >
-            {data.guardrails.pauseEnabled ? "Disable auto-pause" : "Enable auto-pause"}
-          </button>
-        </Panel>
-      </div>
-
-      <div className="grid gap-4 xl:grid-cols-2">
-        <Panel className="overflow-hidden">
-          <div className="border-b border-white/[0.06] px-4 py-3">
-            <h2 className="text-sm font-semibold text-white">Budget by workspace</h2>
-            <p className="text-[11px] text-[#7d968b]">
-              A cap stops one app from consuming the shared credit pool.
-            </p>
-          </div>
-          <div className="space-y-3 p-4">
-            {data.guardrails.caps.map((entry) => {
-              const workspace = data.workspaces.find((item) => item.id === entry.workspaceId);
-              const percent = Math.min(100, Math.round((entry.used / Math.max(1, entry.cap)) * 100));
-              return (
-                <div key={entry.workspaceId} className="flex items-center gap-3">
-                  <span className="w-24 shrink-0 truncate text-[11px] text-[#c7dbd1]">
-                    {workspace?.name ?? entry.workspaceId}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <Meter value={percent} />
-                    <p className="mt-1 font-mono text-[9px] text-[#5f7a6d]">
-                      {entry.used} / {entry.cap} credits
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void toggleCap(entry.workspaceId, entry.enabled)}
-                    disabled={busy === `cap-${entry.workspaceId}`}
-                    aria-label={`${entry.enabled ? "Disable" : "Enable"} cap for ${workspace?.name ?? entry.workspaceId}`}
-                    className={`relative h-5 w-9 shrink-0 rounded-full transition ${
-                      entry.enabled ? "bg-emerald-300" : "bg-white/15"
-                    }`}
-                  >
-                    <span
-                      className={`absolute top-0.5 h-4 w-4 rounded-full bg-[#04110b] transition ${
-                        entry.enabled ? "left-[18px]" : "left-0.5 bg-[#8fa79c]"
-                      }`}
-                    />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </Panel>
-
-        <Panel className="overflow-hidden">
-          <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Auto-pause threshold</h2>
-              <p className="text-[11px] text-[#7d968b]">
-                Server rejects new agent work once the used budget crosses this line.
-              </p>
-            </div>
-            <span className="font-mono text-sm text-emerald-300">{threshold}%</span>
-          </div>
-          <div className="p-4">
-            <input
-              type="range"
-              min={20}
-              max={100}
-              step={5}
-              value={threshold}
-              onChange={(event) => setThreshold(Number(event.target.value))}
-              className="hub-range w-full"
-              aria-label="Auto-pause threshold"
-            />
-            <div className="mt-1 flex justify-between font-mono text-[9px] text-[#5f7a6d]">
-              <span>20%</span>
-              <span>60%</span>
-              <span>100%</span>
-            </div>
-            <div className="mt-3 flex items-center justify-between rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2">
-              <span className="text-[10px] text-[#8fa79c]">Current spend</span>
-              <span className="font-mono text-[11px] text-[#d7e8df]">
-                {pct}% · {used.toLocaleString()} credits
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => void saveBudget()}
-              disabled={busy === "budget" || threshold === data.guardrails.threshold}
-              className="mt-3 w-full rounded-lg bg-emerald-300 px-3 py-2 text-[11px] font-semibold text-[#04110b] transition hover:bg-emerald-200 disabled:cursor-default disabled:opacity-50"
-            >
-              {busy === "budget" ? "Saving…" : "Save threshold"}
-            </button>
-            <p className="mt-3 flex items-start gap-1.5 border-t border-white/[0.06] pt-3 text-[10px] leading-4 text-[#7d968b]">
-              <ShieldCheck className="mt-0.5 h-3 w-3 shrink-0 text-emerald-300" />
-              Credit spends happen inside a transaction. A rejected spend leaves no partial draft,
-              enrollment or send behind.
-            </p>
-          </div>
-        </Panel>
-      </div>
 
       <Panel className="overflow-hidden">
         <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
@@ -517,11 +321,11 @@ export function Guardrails({ data, mutate }: Props) {
           <div>
             <h2 className="text-sm font-semibold text-white">Audit trail</h2>
             <p className="text-[11px] text-[#7d968b]">
-              Every approval, send, pause and credit spend is durable.
+              Every approval and send is durable.
             </p>
           </div>
           <span className="inline-flex items-center gap-1 font-mono text-[9px] uppercase tracking-wider text-[#5f7a6d]">
-            <CreditCard className="h-3 w-3" /> account scoped
+            <ShieldCheck className="h-3 w-3" /> account scoped
           </span>
         </div>
         <div className="hub-scroll overflow-x-auto">
@@ -566,6 +370,8 @@ export function Guardrails({ data, mutate }: Props) {
           </table>
         </div>
       </Panel>
+
+      <Team />
     </div>
   );
 }

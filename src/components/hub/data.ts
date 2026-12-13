@@ -447,14 +447,14 @@ export const JOURNEYS: Journey[] = [
         type: "agent",
         title: "Agent · build onboarding plan",
         detail: "Reads the workspace goal and drafts a three-step checklist for the admin.",
-        meta: "Agent · 4 credits",
+        meta: "Agent · runs server-side",
       },
       {
         id: "trial-send",
         type: "send",
         title: "In-app checklist",
         detail: "Shows the checklist inside the product, not as another email.",
-        meta: "In-app · no credit cost",
+        meta: "In-app",
       },
       {
         id: "trial-wait",
@@ -540,7 +540,7 @@ export const JOURNEYS: Journey[] = [
         type: "agent",
         title: "Agent · pick two reads",
         detail: "Chooses the next two essays from topics the reader already finished.",
-        meta: "Agent · 2 credits",
+        meta: "Agent · runs server-side",
       },
       {
         id: "editorial-send",
@@ -588,7 +588,7 @@ export const JOURNEYS: Journey[] = [
         type: "agent",
         title: "Agent · draft a save offer",
         detail: "Uses last quarter’s winning offer, capped at one incentive per account.",
-        meta: "Agent · 8 credits",
+        meta: "Agent · runs server-side",
       },
       {
         id: "renewal-send",
@@ -608,7 +608,6 @@ export const JOURNEYS: Journey[] = [
   },
 ];
 
-export const CREDITS = { used: 1240, cap: 2000, resetInDays: 18 };
 
 export const APP_SPEND: { app: AppKey; used: number; cap: number }[] = [
   { app: "meridian", used: 520, cap: 800 },

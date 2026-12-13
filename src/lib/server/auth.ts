@@ -12,6 +12,7 @@ export type SessionUser = {
   name: string;
   email: string;
   accountName: string;
+  role: "owner" | "editor";
 };
 
 type UserRow = {
@@ -21,6 +22,7 @@ type UserRow = {
   email: string;
   password_hash: string;
   account_name: string;
+  role?: string;
 };
 
 function toSessionUser(row: UserRow): SessionUser {
@@ -30,22 +32,51 @@ function toSessionUser(row: UserRow): SessionUser {
     name: row.name,
     email: row.email,
     accountName: row.account_name,
+    role: row.role === "editor" ? "editor" : "owner",
   };
+}
+
+// Single-user mode: the owner opens the app with no sign-in step.
+// Set AUTH_MODE=multi to require email and password again.
+const SINGLE_USER = (process.env.AUTH_MODE ?? "single") !== "multi";
+const OWNER_EMAIL = (process.env.OWNER_EMAIL ?? "maya@marketing.ai").trim().toLowerCase();
+
+export function singleUserMode(): boolean {
+  return SINGLE_USER;
+}
+
+/** The owner row: OWNER_EMAIL when it exists, else the oldest user. */
+function ownerUser(): SessionUser | null {
+  const row =
+    one<UserRow>(
+      `SELECT u.id, u.account_id, u.name, u.email, u.role, u.password_hash, a.name AS account_name
+       FROM users u JOIN accounts a ON a.id = u.account_id
+       WHERE u.email = ?`,
+      [OWNER_EMAIL],
+    ) ??
+    one<UserRow>(
+      `SELECT u.id, u.account_id, u.name, u.email, u.role, u.password_hash, a.name AS account_name
+       FROM users u JOIN accounts a ON a.id = u.account_id
+       ORDER BY u.created_at ASC LIMIT 1`,
+    );
+  return row ? toSessionUser(row) : null;
 }
 
 export async function getCurrentUser(): Promise<SessionUser | null> {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
-  if (!token) return null;
-  const row = one<UserRow>(
-    `SELECT u.id, u.account_id, u.name, u.email, u.password_hash, a.name AS account_name
-     FROM sessions s
-     JOIN users u ON u.id = s.user_id
-     JOIN accounts a ON a.id = u.account_id
-     WHERE s.token = ? AND s.expires_at > ?`,
-    [token, new Date().toISOString()],
-  );
-  return row ? toSessionUser(row) : null;
+  if (token) {
+    const row = one<UserRow>(
+      `SELECT u.id, u.account_id, u.name, u.email, u.role, u.password_hash, a.name AS account_name
+       FROM sessions s
+       JOIN users u ON u.id = s.user_id
+       JOIN accounts a ON a.id = u.account_id
+       WHERE s.token = ? AND s.expires_at > ?`,
+      [token, new Date().toISOString()],
+    );
+    if (row) return toSessionUser(row);
+  }
+  return SINGLE_USER ? ownerUser() : null;
 }
 
 export function createSession(userId: string): { token: string; expiresAt: string } {
@@ -64,7 +95,7 @@ export function destroySession(token: string) {
 
 export function loginUser(email: string, password: string): SessionUser | null {
   const row = one<UserRow>(
-    `SELECT u.id, u.account_id, u.name, u.email, u.password_hash, a.name AS account_name
+    `SELECT u.id, u.account_id, u.name, u.email, u.role, u.password_hash, a.name AS account_name
      FROM users u JOIN accounts a ON a.id = u.account_id
      WHERE u.email = ?`,
     [email.trim().toLowerCase()],
@@ -110,6 +141,7 @@ export function signupUser(
       name: cleanName,
       email: cleanEmail,
       accountName: `${cleanName}'s workspace`,
+      role: "owner",
     },
   };
 }

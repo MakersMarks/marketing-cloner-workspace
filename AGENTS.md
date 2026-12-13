@@ -8,6 +8,20 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+# Data honesty (hard rule — never forget)
+
+Never put mock, fake, simulated, placeholder or invented data in this product or in a report.
+
+1. No hard-coded fake numbers, customers, posts, ads, analytics, results or timestamps.
+2. Empty states stay empty and say what is missing. Never fill a panel with invented rows.
+3. When a feature has no live data (no token, a blocked source, no API), say that in the UI and
+   give the reason. Never show a number that did not come from a real call.
+4. Sample or seeded data must say "sample data" in the UI and must be removable.
+5. Never say a test passed, a post published or a metric moved unless it happened in a real run.
+   Say "not tested" when it is not tested.
+6. Never hide a real failure to make a screen look better. Fix the cause or show the failure.
+7. No third-party brand pages or copied competitor sites inside the product.
+
 # Website Reverse-Engineer Template
 
 ## What This Is

@@ -383,7 +383,7 @@ export async function processEnrollment(enrollmentId: string): Promise<void> {
         logAudit(
           enrollment.account_id,
           contact.workspace_id,
-          `Agent ran “${step.title}” · ${cost} credits`,
+          `Agent ran “${step.title}”`,
           "Agent",
           "auto",
           enrollment.id,

@@ -92,7 +92,7 @@ export function enrichContactAction(
     [newId("evt"), accountId, contact.workspace_id, contact.id, now, now],
   );
   logAudit(accountId, contact.workspace_id, `Record enriched · ${contact.name}`, actor, "auto", contact.id);
-  return { ok: true, message: `${contact.name} enriched · 2 credits used` };
+  return { ok: true, message: `${contact.name} enriched.` };
 }
 
 export async function enrollContactAction(
@@ -224,7 +224,7 @@ async function insertGeneratedDraft(
   );
   return {
     ok: true,
-    message: `Draft generated with ${generated.provider} · ${DRAFT_COST} credits used`,
+    message: `Draft generated with ${generated.provider}.`,
   };
 }
 
@@ -378,7 +378,7 @@ export function repurposeDraftAction(
     draft.id,
   ]);
   logAudit(accountId, draft.workspace_id, "Repurposed a draft into 3 formats", actor, "auto", draft.id);
-  return { ok: true, message: "3 derivative formats prepared · 6 credits used" };
+  return { ok: true, message: "3 derivative formats prepared." };
 }
 
 export function updateVoiceAction(
@@ -552,7 +552,7 @@ export async function runAgentTaskAction(
   );
   if (error) return { ok: false, error };
 
-  let message = `${task.title} completed · ${task.credits} credits used`;
+  let message = `${task.title} completed.`;
   if (/enrich/i.test(task.title)) {
     const rows = all<{ id: string; name: string }>(
       `SELECT id, name FROM contacts
@@ -566,7 +566,7 @@ export async function runAgentTaskAction(
         [new Date().toISOString(), row.id],
       );
     }
-    message = `${rows.length} record${rows.length === 1 ? "" : "s"} enriched · ${task.credits} credits used`;
+    message = `${rows.length} record${rows.length === 1 ? "" : "s"} enriched.`;
   } else if (/draft|win-back/i.test(task.title) && workspaceId) {
     const result = await insertGeneratedDraft(
       accountId,
@@ -578,7 +578,7 @@ export async function runAgentTaskAction(
       { charge: false },
     );
     if (!result.ok) return result;
-    message = `Win-back draft generated · ${task.credits} credits used`;
+    message = `Win-back draft generated.`;
   } else {
     execute(
       `INSERT INTO review_items
@@ -801,7 +801,7 @@ export function getUsageCsv(accountId: string): string {
      GROUP BY w.id ORDER BY w.created_at ASC`,
     [accountId],
   );
-  const lines = ["workspace,credits_used,cap"];
+  const lines = ["workspace,actions,cap"];
   for (const row of rows) {
     lines.push(`"${row.name.replace(/"/g, '""')}",${row.used ?? 0},${row.cap}`);
   }

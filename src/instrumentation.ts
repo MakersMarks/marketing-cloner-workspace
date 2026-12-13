@@ -16,6 +16,14 @@ export async function register() {
         await processDueSocialPosts(10);
         const { runAutopilotIfDue } = await import("./lib/server/autopilot");
         await runAutopilotIfDue();
+        // Both are off by default and check their own switches, caps and keys.
+        const { runAutoReplyIfDue } = await import("./lib/server/autoreply");
+        await runAutoReplyIfDue();
+        const { runEngageDailyIfDue } = await import("./lib/server/engage");
+        await runEngageDailyIfDue();
+        // One copy of the database a day, kept in .data/backups on the same disk.
+        const { runDailyBackupIfDue } = await import("./lib/server/backup");
+        runDailyBackupIfDue();
       } catch (error) {
         console.error("Journey ticker failed", error);
       }

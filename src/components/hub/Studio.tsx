@@ -151,7 +151,7 @@ export function Studio({ data, appFilter, mutate }: Props) {
       <SectionHead
         eyebrow="Generation layer"
         title="Drafts that know your voice."
-        note="Briefs are grounded in brand voice, banned phrases and approved knowledge. Generation, checks and credits all happen on the server."
+        note="Briefs are grounded in brand voice, banned phrases and approved knowledge. Generation and checks all happen on the server."
         action={
           <span className="rounded-full border border-white/10 bg-white/[0.03] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-[#8fa79c]">
             {data.delivery.aiProvider}
@@ -225,7 +225,7 @@ export function Studio({ data, appFilter, mutate }: Props) {
                 </>
               ) : (
                 <>
-                  <Sparkles className="h-3.5 w-3.5" /> Generate draft · 6 credits
+                  <Sparkles className="h-3.5 w-3.5" /> Generate draft
                 </>
               )}
             </button>
@@ -514,7 +514,7 @@ export function Studio({ data, appFilter, mutate }: Props) {
                       onClick={() => void repurpose()}
                       className="rounded-lg border border-emerald-300/25 bg-emerald-400/[0.06] px-3 py-2 text-[10px] font-medium text-emerald-200 transition hover:bg-emerald-400/10 disabled:opacity-50"
                     >
-                      {busy === "repurpose" ? "Repurposing…" : "Repurpose again · 6 credits"}
+                      {busy === "repurpose" ? "Repurposing…" : "Repurpose again"}
                     </button>
                   ) : (
                     <button
@@ -523,11 +523,11 @@ export function Studio({ data, appFilter, mutate }: Props) {
                       onClick={() => void repurpose()}
                       className="rounded-lg border border-emerald-300/25 bg-emerald-400/[0.06] px-3 py-2 text-[10px] font-medium text-emerald-200 transition hover:bg-emerald-400/10 disabled:cursor-default disabled:opacity-40"
                     >
-                      Repurpose · 6 credits
+                      Repurpose
                     </button>
                   )}
                   <p className="text-center font-mono text-[9px] uppercase tracking-wider text-[#5f7a6d]">
-                    {draft.provider} · {draft.credits} credits ·{" "}
+                    {draft.provider} ·{" "}
                     {new Date(draft.createdAt).toLocaleDateString("en-US", {
                       month: "short",
                       day: "numeric",
@@ -545,7 +545,7 @@ export function Studio({ data, appFilter, mutate }: Props) {
                 <p className="mt-3 text-sm font-medium text-white">No drafts in this workspace.</p>
                 <p className="mx-auto mt-1 max-w-sm text-[11px] leading-4 text-[#7d968b]">
                   Write a brief on the left. The draft arrives with claim, phrasing and human checks
-                  attached, and spends six credits.
+                  attached.
                 </p>
               </div>
             </Panel>

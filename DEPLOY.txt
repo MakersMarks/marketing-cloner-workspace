@@ -1,0 +1,37 @@
+Marketing AI - start on a free host that keeps a Node process and a disk
+=======================================================================
+
+This folder is a ready build. It needs Node 20 or newer and a writable folder.
+It does not need npm, and it does not build anything.
+
+If you build it yourself, copy .next/static into the .next/standalone folder before you pack it.
+Next leaves that folder out, and the page then loads with no styles and dead buttons.
+
+1. Put this folder on the server.
+2. Add the environment values the app reads. Use the same names as this list:
+     GROQ_API_KEY            (writing and brand analysis)
+     OPENAI_API_KEY          (optional, second provider)
+     BREVO_API_KEY           (email delivery)
+     BLUESKY_HANDLE          (Bluesky replies: your handle, like name.bsky.social)
+     BLUESKY_APP_PASSWORD    (Bluesky replies: an app password from bsky.app settings)
+     CRON_SECRET             (lets an outside pinger run the job that posts)
+     REDDIT_CLIENT_ID        (Reddit comments, optional)
+     REDDIT_CLIENT_SECRET    (Reddit comments, optional)
+     REDDIT_USERNAME         (Reddit comments, optional)
+     REDDIT_PASSWORD         (Reddit comments, optional)
+     PUBLIC_BASE_URL         (the public https address of THIS app)
+     ALLOWED_ORIGINS         (the same address)
+3. Start it:
+     bash run.sh
+4. Open the public address. Sign in with the owner account.
+5. In Traffic, copy the snippet. Paste it into the site you want to measure.
+
+Keep the .data folder. It holds the database and the rendered images.
+If the host wipes the disk on restart, the database is lost - check that first.
+
+The app copies the database once a day into .data/backups and checks the copy for damage.
+It keeps the newest 14 copies. Download the newest copy now and then, because a copy on the
+same disk does not survive a lost disk.
+
+Never put the .data folder in the deploy archive. An archive that carries a database
+overwrites the live one on the next start.

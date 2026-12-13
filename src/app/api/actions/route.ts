@@ -29,17 +29,23 @@ import {
   runAutopilot,
   saveAutopilot,
 } from "@/lib/server/autopilot";
-import { analyzeBrand } from "@/lib/server/brand";
-import { renderSocialCard } from "@/lib/server/graphics";
+import { analyzeBrand, setBrandColor, setBrandLanguage } from "@/lib/server/brand";
+import { renderSocialCarousel } from "@/lib/server/graphics";
 import { runResearch } from "@/lib/server/research";
 import {
+  composeHooks,
   composeSocialPosts,
   connectSocialAccount,
   disconnectSocialAccount,
   publishSocialPost,
+  makeVideoForStory,
   renderSocialVideoAction,
   scheduleSocialPost,
 } from "@/lib/server/social";
+import { draftFromHit, removeWatchTerm, saveWatchTerm, scanRadar } from "@/lib/server/radar";
+import { removeWebhook, saveWebhook } from "@/lib/server/integrations";
+import { clearSampleData } from "@/lib/server/sample";
+import { roleOf } from "@/lib/server/team";
 import { one } from "@/lib/server/db";
 import type { StepConfig } from "@/lib/types";
 
@@ -60,6 +66,23 @@ export async function POST(request: Request) {
   const type = text(payload.type);
   const finish = (result: ActionResult) =>
     result.ok ? respond(user, result.message) : failWith(user, result.error);
+
+  // Access, keys and connections belong to the owner. Editors write and schedule.
+  const ownerOnly = new Set([
+    "guardrails",
+    "rotate",
+    "integration.save",
+    "integration.remove",
+    "social.connect",
+    "social.disconnect",
+    "autopilot.save",
+    "slot.add",
+    "slot.remove",
+    "sample.clear",
+  ]);
+  if (ownerOnly.has(type) && roleOf(user.id) !== "owner") {
+    return fail("Only the owner can change connections, keys or access.", 403);
+  }
 
   try {
     switch (type) {
@@ -247,6 +270,12 @@ export async function POST(request: Request) {
           await analyzeBrand(user.accountId, user.name, text(payload.website)),
         );
 
+      case "brand.color":
+        return finish(setBrandColor(user.accountId, user.name, text(payload.color)));
+
+      case "brand.language":
+        return finish(setBrandLanguage(user.accountId, user.name, text(payload.language)));
+
       case "autopilot.save":
         return finish(
           saveAutopilot(user.accountId, user.name, {
@@ -254,6 +283,7 @@ export async function POST(request: Request) {
             postsPerWeek: number(payload.postsPerWeek),
             requireApproval:
               typeof payload.requireApproval === "boolean" ? payload.requireApproval : undefined,
+            autoVideo: typeof payload.autoVideo === "boolean" ? payload.autoVideo : undefined,
             workspaceId: text(payload.workspaceId) || undefined,
           }),
         );
@@ -297,13 +327,25 @@ export async function POST(request: Request) {
           ),
         );
 
+      case "social.video":
+        return finish(
+          await makeVideoForStory(user.accountId, user.name, text(payload.researchId) || undefined),
+        );
+
       case "social.render":
         return finish(
           await renderSocialVideoAction(user.accountId, user.name, text(payload.postId)),
         );
 
       case "social.card":
-        return finish(renderSocialCard(user.accountId, user.name, text(payload.postId)));
+        return finish(
+          renderSocialCarousel(
+            user.accountId,
+            user.name,
+            text(payload.postId),
+            typeof payload.template === "string" ? payload.template : undefined,
+          ),
+        );
 
       case "social.schedule":
         return finish(
@@ -315,13 +357,53 @@ export async function POST(request: Request) {
           await publishSocialPost(user.accountId, user.name, text(payload.postId)),
         );
 
+      case "social.hooks":
+        return finish(await composeHooks(user.accountId, user.name, text(payload.researchId)));
+
+      case "radar.watch":
+        return finish(
+          saveWatchTerm(user.accountId, user.name, {
+            term: text(payload.term),
+            kind: text(payload.kind),
+            workspaceId: text(payload.workspaceId) || undefined,
+          }),
+        );
+
+      case "radar.unwatch":
+        return finish(removeWatchTerm(user.accountId, user.name, text(payload.termId)));
+
+      case "radar.scan":
+        return finish(await scanRadar(user.accountId, user.name));
+
+      case "radar.draft":
+        return finish(
+          await draftFromHit(
+            user.accountId,
+            user.name,
+            text(payload.hitId),
+            text(payload.workspaceId) || undefined,
+          ),
+        );
+
+      case "integration.save":
+        return finish(saveWebhook(user.accountId, user.name, text(payload.url)));
+
+      case "integration.remove":
+        return finish(removeWebhook(user.accountId, user.name));
+
+      case "sample.clear":
+        return finish(clearSampleData(user.accountId));
+
       case "social.connect":
         return finish(
-          connectSocialAccount(user.accountId, user.name, {
+          await connectSocialAccount(user.accountId, user.name, {
             platform: text(payload.platform),
             handle: text(payload.handle),
             externalId: text(payload.externalId),
             token: text(payload.token),
+            refreshToken: text(payload.refreshToken),
+            clientId: text(payload.clientId),
+            clientSecret: text(payload.clientSecret),
           }),
         );
 

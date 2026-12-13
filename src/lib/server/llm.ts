@@ -11,7 +11,10 @@ export type AiReply<T> =
 
 export function aiConfig(): AiConfig | null {
   const groqKey = process.env.GROQ_API_KEY;
-  const apiKey = groqKey ?? process.env.AI_API_KEY;
+  // A paid key is used only when someone opts in by name. A leftover AI_API_KEY
+  // must never turn a free-tier outage into a bill.
+  const paidKey = process.env.AI_PROVIDER === "openai" ? process.env.AI_API_KEY : undefined;
+  const apiKey = groqKey ?? paidKey;
   if (!apiKey) return null;
   const baseUrl = (
     groqKey ? "https://api.groq.com/openai/v1" : process.env.AI_BASE_URL || "https://api.openai.com/v1"

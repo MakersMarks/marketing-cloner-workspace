@@ -2,7 +2,7 @@ import { all, execute, one } from "./db";
 import { newId } from "./crypto";
 import { logAudit, spendCredits } from "./guard";
 import { chatJson } from "./llm";
-import { brandContext, brandTopicWords } from "./brand";
+import { brandContext, brandTopicWords, getBrand } from "./brand";
 
 const DEFAULT_FEEDS = [
   "https://blog.hubspot.com/marketing/rss.xml",
@@ -28,14 +28,53 @@ const TOPIC_WORDS = [
 export const RESEARCH_COST = 2;
 const MAX_ITEMS = 8;
 
-export function researchFeeds(): string[] {
+/**
+ * A news search for the brand's own words. Free, no key, and it answers "what is new in our field".
+ * Bing carries a real summary line and a direct link to the article, so the writer has facts to
+ * use instead of a bare headline.
+ */
+function newsFeed(query: string): string {
+  return `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=RSS`;
+}
+
+/** Bing wraps the article address in a click tracker. Take the real address out of it. */
+function articleUrl(raw: string): string {
+  const decoded = decodeEntities(raw).replace(/&amp;/g, "&");
+  try {
+    const url = new URL(decoded);
+    const target = url.searchParams.get("url");
+    return target && /^https?:\/\//i.test(target) ? target : decoded;
+  } catch {
+    return decoded;
+  }
+}
+
+/**
+ * Stories must come from the owner's own field, not from general marketing blogs.
+ * With a brand profile the feeds are news searches built from the brand's keywords and pillars.
+ * The marketing defaults stay only for an account that has no brand yet.
+ */
+export function researchFeeds(accountId?: string): string[] {
   const configured = process.env.SOCIAL_RESEARCH_FEEDS;
-  if (!configured) return DEFAULT_FEEDS;
-  return configured
-    .split(",")
-    .map((feed) => feed.trim())
-    .filter((feed) => feed.startsWith("http"))
-    .slice(0, 8);
+  if (configured) {
+    return configured
+      .split(",")
+      .map((feed) => feed.trim())
+      .filter((feed) => feed.startsWith("http"))
+      .slice(0, 8);
+  }
+  const brand = accountId ? getBrand(accountId) : null;
+  if (!brand) return DEFAULT_FEEDS;
+
+  const queries = [
+    brand.keywords.slice(0, 3).join(" "),
+    brand.pillars[0]?.split(/\s+/).slice(0, 4).join(" ") ?? "",
+  ]
+    .map((query) => query.trim())
+    .filter((query) => query.length > 3);
+
+  if (queries.length === 0) return DEFAULT_FEEDS;
+  return [...new Set(queries)].slice(0, 3).map(newsFeed);
 }
 
 type FeedItem = {
@@ -55,7 +94,9 @@ function decodeEntities(value: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#0?39;/g, "'")
-    .replace(/&#x27;/gi, "'");
+    .replace(/&#x27;/gi, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)));
 }
 
 // Decode first, then strip: feed descriptions often carry escaped HTML that
@@ -107,19 +148,93 @@ export function parseFeed(xml: string, source: string): FeedItem[] {
       block.match(/<updated[^>]*>([\s\S]*?)<\/updated>/i)?.[1] ??
       "";
 
-    const cleanTitle = stripTags(title);
+    // A news search puts the publisher in its own tag and repeats it after the headline.
+    // Keep the headline clean and credit the publisher, not the search page.
+    const publisher = stripTags(
+      block.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] ??
+        block.match(/<News:Source[^>]*>([\s\S]*?)<\/News:Source>/i)?.[1] ??
+        "",
+    );
+    let cleanTitle = stripTags(title);
+    if (publisher && cleanTitle.endsWith(` - ${publisher}`)) {
+      cleanTitle = cleanTitle.slice(0, cleanTitle.length - publisher.length - 3).trim();
+    }
     if (!cleanTitle) continue;
-    if (!rawLink || !/^https?:\/\//i.test(rawLink)) continue;
+    const link = articleUrl(rawLink);
+    if (!link || !/^https?:\/\//i.test(link)) continue;
+    // A feed that repeats its own headline in the summary leaves nothing to write from.
+    const summary = firstSentence(description);
+    const useful = stripTags(summary).toLowerCase() !== cleanTitle.toLowerCase();
 
     items.push({
       title: cleanTitle.slice(0, 200),
-      link: rawLink,
-      description: firstSentence(description),
+      link,
+      description: useful ? summary : "",
       published: stripTags(published),
-      source: hostOf(rawLink) || source,
+      source: publisher || hostOf(link) || source,
     });
   }
   return items;
+}
+
+/** Google's daily trending searches, free and without a key. */
+const TRENDS_FEED = "https://trends.google.com/trending/rss?geo=US";
+
+type TrendItem = {
+  term: string;
+  traffic: string;
+  title: string;
+  url: string;
+  source: string;
+};
+
+/**
+ * Reads the Google Trends RSS feed. Each entry is a search term plus the news story that drove
+ * it, so a trend always arrives with a real article to work from.
+ */
+export function parseTrends(xml: string): TrendItem[] {
+  const trends: TrendItem[] = [];
+  for (const match of xml.matchAll(/<item\b[\s\S]*?<\/item>/gi)) {
+    const block = match[0];
+    const term = stripTags(block.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] ?? "");
+    if (!term) continue;
+    const traffic = stripTags(block.match(/<ht:approx_traffic[^>]*>([\s\S]*?)<\/ht:approx_traffic>/i)?.[1] ?? "");
+    const news = block.match(/<ht:news_item\b[\s\S]*?<\/ht:news_item>/i)?.[0] ?? "";
+    const title = stripTags(news.match(/<ht:news_item_title[^>]*>([\s\S]*?)<\/ht:news_item_title>/i)?.[1] ?? "");
+    const url = decodeEntities(news.match(/<ht:news_item_url[^>]*>([\s\S]*?)<\/ht:news_item_url>/i)?.[1] ?? "").trim();
+    const source = stripTags(news.match(/<ht:news_item_source[^>]*>([\s\S]*?)<\/ht:news_item_source>/i)?.[1] ?? "");
+    if (!title || !/^https?:\/\//i.test(url)) continue;
+    trends.push({ term, traffic, title, url, source });
+  }
+  return trends;
+}
+
+/**
+ * Keeps only the trends that touch the brand's own field. A trending singer or a sports score is
+ * not useful marketing content for this account, so it is dropped rather than forced in.
+ */
+export function relevantTrends(trends: TrendItem[], brandWords: string[]): TrendItem[] {
+  const words = brandWords
+    .map((word) => word.toLowerCase().trim())
+    .filter((word) => word.length > 3);
+  if (words.length === 0) return [];
+  return trends.filter((trend) => {
+    const haystack = `${trend.term} ${trend.title}`.toLowerCase();
+    return words.some((word) => haystack.includes(word));
+  });
+}
+
+async function fetchTrends(): Promise<TrendItem[]> {
+  try {
+    const response = await fetch(TRENDS_FEED, {
+      headers: { Accept: "application/rss+xml,text/xml" },
+      signal: AbortSignal.timeout(9_000),
+    });
+    if (!response.ok) return [];
+    return parseTrends(await response.text());
+  } catch {
+    return [];
+  }
 }
 
 async function fetchFeed(url: string): Promise<FeedItem[]> {
@@ -178,22 +293,55 @@ export async function runResearch(
   );
   if (blocked) return { ok: false, error: blocked };
 
-  const feeds = researchFeeds();
+  const feeds = researchFeeds(accountId);
   const results = await Promise.allSettled(feeds.map((feed) => fetchFeed(feed)));
+  // A story is skipped only while it is still fresh in the list. After a week it can be drafted
+  // again, which is how a strong story gets a second post with a new opening line.
   const seen = new Set(
-    all<{ url: string }>("SELECT url FROM research_items WHERE account_id = ?", [accountId]).map(
-      (row) => row.url,
-    ),
+    all<{ url: string }>(
+      "SELECT url FROM research_items WHERE account_id = ? AND created_at >= ?",
+      [accountId, new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString()],
+    ).map((row) => row.url),
   );
 
+  // People scroll past last year's news. A dated story older than 120 days is dropped, so the
+  // draft is about what is happening now. A feed with no date is kept, because it cannot be aged.
+  const cutoff = Date.now() - 120 * 24 * 60 * 60 * 1000;
   const collected: FeedItem[] = [];
   for (const result of results) {
     if (result.status !== "fulfilled") continue;
     for (const item of result.value) {
       if (seen.has(item.link)) continue;
+      const published = parseDate(item.published);
+      if (published > 0 && published < cutoff) continue;
       seen.add(item.link);
       collected.push(item);
     }
+  }
+
+  // Google's trending searches: only the terms that touch this brand's field are added, and each
+  // one arrives with the article that drove it, so the writer still works from a real story.
+  const brandWordsAll = brandTopicWords(accountId);
+  const brandProfile = accountId ? getBrand(accountId) : null;
+  const fieldWords = [
+    ...brandWordsAll,
+    ...(brandProfile?.keywords ?? []),
+    ...(brandProfile?.pillars ?? []),
+    ...(brandProfile?.audience ?? "").split(/[,/]| and /),
+  ];
+  const trends = relevantTrends(await fetchTrends(), fieldWords);
+  let trendCount = 0;
+  for (const trend of trends.slice(0, 3)) {
+    if (seen.has(trend.url)) continue;
+    seen.add(trend.url);
+    collected.push({
+      title: trend.title,
+      link: trend.url,
+      description: `Google search trend: “${trend.term}”${trend.traffic ? ` (${trend.traffic} searches)` : ""}. ${trend.title}`,
+      published: new Date().toISOString(),
+      source: trend.source || "Google Trends",
+    });
+    trendCount += 1;
   }
 
   if (collected.length === 0) {
@@ -204,7 +352,7 @@ export async function runResearch(
   }
 
   collected.sort((left, right) => parseDate(right.published) - parseDate(left.published));
-  const brandWords = brandTopicWords(accountId);
+  const brandWords = brandWordsAll;
   const shortlist = collected
     .slice(0, MAX_ITEMS)
     .map((item) => ({ ...item, score: heuristicScore(item, brandWords), angle: "" }));
@@ -280,7 +428,9 @@ export async function runResearch(
 
   return {
     ok: true,
-    message: `Found ${shortlist.length} story idea${shortlist.length === 1 ? "" : "s"} across ${feeds.length} feeds.`,
+    message: `Found ${shortlist.length} story idea${shortlist.length === 1 ? "" : "s"} across ${feeds.length} feed${
+      feeds.length === 1 ? "" : "s"
+    }${trendCount > 0 ? `, ${trendCount} of them from Google Trends` : ""}.`,
   };
 }
 

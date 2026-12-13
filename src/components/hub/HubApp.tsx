@@ -4,27 +4,38 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   Activity,
+  BarChart3,
   Bell,
   Check,
   ChevronDown,
-  CreditCard,
   Globe,
+  Images,
   Inbox,
   LayoutGrid,
+  Megaphone,
+  MessageSquare,
   PenLine,
+  Radar,
   RefreshCw,
   Share2,
   ShieldCheck,
+  TrendingUp,
   Workflow,
   X,
 } from "lucide-react";
 import type { ApiResult, Bootstrap, HubTab, Mutate } from "@/lib/types";
+import { Engage } from "./Engage";
 import { Guardrails } from "./Guardrails";
+import { InboxPanel } from "./InboxPanel";
+import { Intel } from "./Intel";
 import { Journeys } from "./Journeys";
+import { Library } from "./Library";
+import { Results } from "./Results";
 import { Overview } from "./Overview";
 import { Signals } from "./Signals";
 import { Social } from "./Social";
 import { Studio } from "./Studio";
+import { Traffic } from "./Traffic";
 import { WorkspaceProvider } from "./WorkspaceContext";
 
 const NAV = [
@@ -33,6 +44,12 @@ const NAV = [
   { key: "journeys", label: "Journeys", icon: Workflow, hint: "Trigger sequences" },
   { key: "studio", label: "Studio", icon: PenLine, hint: "Voice & drafts" },
   { key: "social", label: "Social", icon: Share2, hint: "Research & posting" },
+  { key: "inbox", label: "Inbox", icon: MessageSquare, hint: "Comments & messages" },
+  { key: "engage", label: "Outreach", icon: Megaphone, hint: "Daily conversations" },
+  { key: "results", label: "Results", icon: BarChart3, hint: "Live post numbers" },
+  { key: "library", label: "Library", icon: Images, hint: "Your media" },
+  { key: "intel", label: "Market", icon: Radar, hint: "Sector & rivals" },
+  { key: "traffic", label: "Traffic", icon: TrendingUp, hint: "Your site visitors" },
   { key: "guardrails", label: "Guardrails", icon: ShieldCheck, hint: "Usage & rules" },
 ] as const;
 
@@ -132,14 +149,10 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
     };
   }, [refresh]);
 
-  const creditPct = Math.min(
-    100,
-    Math.round((data.analytics.creditsUsed / Math.max(1, data.analytics.creditsCap)) * 100),
-  );
   const pendingReviews = data.reviews.filter((review) => review.status === "pending").length;
   const scope =
     appFilter === "all"
-      ? "All apps · " + data.workspaces.length + " workspaces"
+      ? "All apps · " + data.workspaces.length + (data.workspaces.length === 1 ? " workspace" : " workspaces")
       : (data.workspaces.find((workspace) => workspace.id === appFilter)?.name ?? "Workspace");
 
   const counts: Partial<Record<HubTab, number>> = {
@@ -161,8 +174,8 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
   }
 
   const firstName = data.user.name.split(" ")[0] || "there";
-  const atThreshold =
-    data.guardrails.pauseEnabled && creditPct >= data.guardrails.threshold;
+  // Seeded demo accounts must say so. Real accounts never carry this label.
+  const sampleData = data.sampleData;
   return (
     <WorkspaceProvider workspaces={data.workspaces}>
       <div className="hub-root relative min-h-screen">
@@ -197,7 +210,10 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
                 onChange={(event) => setAppFilter(event.target.value)}
                 className="hub-select max-w-[150px] cursor-pointer appearance-none bg-transparent pr-1 text-xs text-[#d7e8df] outline-none sm:max-w-none"
               >
-                <option value="all">All apps · {data.workspaces.length} workspaces</option>
+                <option value="all">
+                  All apps · {data.workspaces.length}{" "}
+                  {data.workspaces.length === 1 ? "workspace" : "workspaces"}
+                </option>
                 {data.workspaces.map((workspace) => (
                   <option key={workspace.id} value={workspace.id}>
                     {workspace.name} · {workspace.kind}
@@ -207,26 +223,23 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
               <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-[#7d968b]" />
             </label>
 
-            <div className="ml-auto flex items-center gap-1.5 sm:gap-2.5">
+            {sampleData ? (
               <button
                 type="button"
-                onClick={() => setTab("guardrails")}
-                className="group hidden items-center gap-2 rounded-full border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 transition hover:border-emerald-300/25 sm:flex"
-                aria-label={`${data.analytics.creditsUsed} of ${data.analytics.creditsCap} credits used`}
+                onClick={() => {
+                  const yes = window.confirm(
+                    "Remove every sample record? The demo CRM contacts, journeys, research ideas and drafts go. Your brand, your posts and your connected accounts stay. This cannot be undone.",
+                  );
+                  if (yes) void mutate({ type: "sample.clear" });
+                }}
+                className="inline rounded-full border border-amber-300/25 bg-amber-400/10 px-2 py-0.5 font-mono text-[9px] uppercase tracking-[0.14em] text-amber-200 transition hover:bg-amber-400/20"
+                title="This account holds example records. Nothing here came from a real customer. Click to remove them."
               >
-                <CreditCard className="h-3.5 w-3.5 text-emerald-300/80" />
-                <span className="font-mono text-[11px] text-[#d7e8df]">
-                  {data.analytics.creditsUsed.toLocaleString()}
-                  <span className="text-[#6f8a7e]">
-                    {" "}
-                    / {data.analytics.creditsCap.toLocaleString()}
-                  </span>
-                </span>
-                <span className="h-1 w-9 overflow-hidden rounded-full bg-white/10">
-                  <span className="block h-full bg-emerald-300" style={{ width: `${creditPct}%` }} />
-                </span>
+                sample data · remove
               </button>
+            ) : null}
 
+            <div className="ml-auto flex items-center gap-1.5 sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setTab("overview")}
@@ -243,13 +256,7 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
 
               <button
                 type="button"
-                onClick={() =>
-                  notify(
-                    atThreshold
-                      ? "Credit threshold reached. New agent tasks are paused."
-                      : "No new alerts. Guardrail checks are clean.",
-                  )
-                }
+                onClick={() => notify("No new alerts. Guardrail checks are clean.")}
                 className="hidden h-9 w-9 place-items-center rounded-full border border-white/[0.08] bg-white/[0.03] text-[#a9c2b5] transition hover:text-white sm:grid"
                 aria-label="Notifications"
               >
@@ -285,6 +292,11 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
                         <p className="mt-1 font-mono text-[9px] uppercase tracking-wider text-[#5f7a6d]">
                           {data.account.name}
                         </p>
+                        {sampleData ? (
+                          <p className="mt-1 text-[10px] leading-4 text-amber-200/80">
+                            Sample data. These records are examples, not real customers.
+                          </p>
+                        ) : null}
                       </div>
                       <button
                         type="button"
@@ -296,13 +308,15 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
                       >
                         API keys & delivery
                       </button>
-                      <button
-                        type="button"
-                        onClick={signOut}
-                        className="w-full rounded-lg px-2.5 py-2 text-left text-[11px] text-[#c7dbd1] transition hover:bg-white/[0.05] hover:text-white"
-                      >
-                        Sign out
-                      </button>
+                      {data.singleUser ? null : (
+                        <button
+                          type="button"
+                          onClick={signOut}
+                          className="w-full rounded-lg px-2.5 py-2 text-left text-[11px] text-[#c7dbd1] transition hover:bg-white/[0.05] hover:text-white"
+                        >
+                          Sign out
+                        </button>
+                      )}
                     </div>
                   </>
                 ) : null}
@@ -356,9 +370,7 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
                       <span className="block font-medium leading-4">{label}</span>
                       <span className="mt-0.5 block text-[10px] text-[#5f7a6d]">{hint}</span>
                     </span>
-                    {key === "guardrails" && atThreshold ? (
-                      <span className="h-1.5 w-1.5 rounded-full bg-amber-300" aria-label="Usage alert" />
-                    ) : count ? (
+                    {count ? (
                       <span className="rounded-md bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-[#8fa79c]">
                         {count}
                       </span>
@@ -436,6 +448,12 @@ export function HubApp({ initialData }: { initialData: Bootstrap }) {
             )}
             {tab === "studio" && <Studio data={data} appFilter={appFilter} mutate={mutate} />}
             {tab === "social" && <Social data={data} appFilter={appFilter} mutate={mutate} />}
+            {tab === "inbox" && <InboxPanel />}
+            {tab === "engage" && <Engage />}
+            {tab === "results" && <Results />}
+            {tab === "library" && <Library workspaces={data.workspaces} appFilter={appFilter} />}
+            {tab === "intel" && <Intel />}
+            {tab === "traffic" && <Traffic workspaces={data.workspaces} appFilter={appFilter} />}
             {tab === "guardrails" && <Guardrails data={data} mutate={mutate} />}
 
             <footer className="mt-8 flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] pt-4 text-[11px] text-[#5f7a6d]">

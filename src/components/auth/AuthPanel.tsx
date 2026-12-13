@@ -121,7 +121,7 @@ export function AuthPanel({ mode }: Props) {
             </h2>
             <p className="mt-1 text-[11px] leading-4 text-[#7d968b]">
               {isSignup
-                ? "New accounts start with starter journeys, contacts and 1,240 credits."
+                ? "New accounts start with starter journeys and contacts."
                 : "Use the demo account or your own credentials."}
             </p>
 

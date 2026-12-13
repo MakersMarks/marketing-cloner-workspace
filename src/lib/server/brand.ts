@@ -188,7 +188,15 @@ export function normalizeWebsite(raw: string): { ok: true; url: URL } | { ok: fa
   return { ok: true, url };
 }
 
-type FetchedPage = { url: string; title: string; description: string; heading: string; text: string };
+type FetchedPage = {
+  url: string;
+  title: string;
+  description: string;
+  heading: string;
+  text: string;
+  /** True when the page draws its text in the browser, so only its meta tags could be read. */
+  shell?: boolean;
+};
 
 /** Reads at most `limit` bytes so a huge or endless response cannot exhaust memory. */
 async function readCapped(response: Response, limit: number): Promise<string> {
@@ -213,9 +221,12 @@ async function readCapped(response: Response, limit: number): Promise<string> {
     .toString("utf8");
 }
 
-async function fetchPage(
-  url: URL,
-): Promise<{ ok: true; page: FetchedPage; html: string } | { ok: false; error: string }> {
+type FetchedBody =
+  | { ok: true; url: string; body: string; contentType: string }
+  | { ok: false; error: string };
+
+/** Fetches one public URL, following up to three redirects, with the network guard on every hop. */
+async function fetchBody(url: URL, accept: string): Promise<FetchedBody> {
   let current = url;
   for (let hop = 0; hop < 3; hop += 1) {
     if (isPrivateHost(current.hostname) || !(await resolvesToPublicAddress(current.hostname))) {
@@ -227,7 +238,7 @@ async function fetchPage(
         redirect: "manual",
         headers: {
           "User-Agent": "MarketingAI/1.0 (+brand analysis; contact via site owner)",
-          Accept: "text/html,application/xhtml+xml",
+          Accept: accept,
         },
         signal: AbortSignal.timeout(12_000),
       });
@@ -252,28 +263,114 @@ async function fetchPage(
     if (!response.ok) {
       return { ok: false, error: `${current.hostname} responded with status ${response.status}.` };
     }
-    const type = response.headers.get("content-type") ?? "";
-    if (!type.includes("text/html") && !type.includes("application/xhtml")) {
-      return { ok: false, error: `${current.hostname} did not return an HTML page.` };
-    }
-    const html = await readCapped(response, MAX_HTML_CHARS);
-    const text = extractText(html).slice(0, MAX_PAGE_TEXT);
-    if (text.length < 80) {
-      return { ok: false, error: `${current.hostname} did not contain readable text (it may be rendered by JavaScript).` };
-    }
+    const contentType = response.headers.get("content-type") ?? "";
     return {
       ok: true,
-      page: {
-        url: current.toString(),
-        title: pageTitle(html),
-        description: metaContent(html, ["description", "og:description", "twitter:description"]),
-        heading: firstHeading(html),
-        text,
-      },
-      html,
+      url: current.toString(),
+      body: await readCapped(response, MAX_HTML_CHARS),
+      contentType,
     };
   }
   return { ok: false, error: "The site redirected too many times." };
+}
+
+/**
+ * A page whose body is drawn by JavaScript still carries real facts in its title and meta
+ * description. Those are used when the HTML has too little text to read.
+ */
+function metaPage(html: string, at: string): FetchedPage | null {
+  const title = pageTitle(html);
+  const description = metaContent(html, ["description", "og:description", "twitter:description"]);
+  const siteName = metaContent(html, ["og:site_name"]);
+  const ogTitle = metaContent(html, ["og:title", "twitter:title"]);
+  const heading = firstHeading(html);
+  const lines: string[] = [];
+  for (const value of [title, description, heading, ogTitle, siteName]) {
+    const clean = value.replace(/\s+/g, " ").trim();
+    if (clean.length > 1 && !lines.some((line) => line.toLowerCase() === clean.toLowerCase())) {
+      lines.push(clean);
+    }
+  }
+  const text = lines.join("\n").slice(0, MAX_PAGE_TEXT);
+  if (text.length < 60) return null;
+  return { url: at, title, description, heading, text, shell: true };
+}
+
+async function fetchPage(
+  url: URL,
+): Promise<{ ok: true; page: FetchedPage; html: string } | { ok: false; error: string }> {
+  const fetched = await fetchBody(url, "text/html,application/xhtml+xml");
+  if (!fetched.ok) return fetched;
+  if (!fetched.contentType.includes("text/html") && !fetched.contentType.includes("application/xhtml")) {
+    return { ok: false, error: `${url.hostname} did not return an HTML page.` };
+  }
+  const html = fetched.body;
+  const text = extractText(html).slice(0, MAX_PAGE_TEXT);
+  if (text.length < 80) {
+    const meta = metaPage(html, fetched.url);
+    if (!meta) {
+      return {
+        ok: false,
+        error: `${url.hostname} did not contain readable text (it may be rendered by JavaScript).`,
+      };
+    }
+    return { ok: true, page: meta, html };
+  }
+  return {
+    ok: true,
+    page: {
+      url: fetched.url,
+      title: pageTitle(html),
+      description: metaContent(html, ["description", "og:description", "twitter:description"]),
+      heading: firstHeading(html),
+      text,
+    },
+    html,
+  };
+}
+
+/**
+ * Reads /llms.txt: the plain-language product facts many modern sites publish for AI tools.
+ * It is real site text, so a JavaScript-only site can still be understood.
+ */
+async function fetchLlms(origin: URL): Promise<FetchedPage | null> {
+  const fetched = await fetchBody(new URL("/llms.txt", origin), "text/plain,text/markdown,*/*");
+  if (!fetched.ok) return null;
+  const body = fetched.body;
+  if (body.length < 80 || /<html|<body/i.test(body.slice(0, 400))) return null;
+  const lines = body.split("\n").map((line) => line.trim());
+  const title = lines.find((line) => line.startsWith("# "))?.replace(/^#\s+/, "").slice(0, 120) ?? "";
+  const description =
+    lines.find((line) => line.startsWith("> "))?.replace(/^>\s+/, "").slice(0, 400) ?? "";
+  return {
+    url: fetched.url,
+    title,
+    description,
+    heading: title,
+    text: body.slice(0, MAX_PAGE_TEXT),
+  };
+}
+
+/** Sitemap addresses for a site whose home page holds no links (a JavaScript app). */
+async function sitemapLinks(origin: URL): Promise<URL[]> {
+  const fetched = await fetchBody(new URL("/sitemap.xml", origin), "application/xml,text/xml");
+  if (!fetched.ok || !/<urlset|<sitemapindex/i.test(fetched.body)) return [];
+  const found: URL[] = [];
+  for (const match of fetched.body.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)) {
+    let next: URL;
+    try {
+      next = new URL(decodeEntities(match[1]).trim());
+    } catch {
+      continue;
+    }
+    if (next.hostname !== origin.hostname) continue;
+    if (next.pathname === "/" || found.some((url) => url.pathname === next.pathname)) continue;
+    if (next.pathname.split("/").filter(Boolean).length > 1) continue;
+    next.hash = "";
+    found.push(next);
+    if (found.length >= MAX_PAGES - 1) break;
+  }
+  return found;
 }
 
 const INTERESTING_PATH = /(about|company|pricing|services|products|solutions|what-we-do|how-it-works)/i;
@@ -382,6 +479,153 @@ function localBrand(pages: FetchedPage[], hostname: string): BrandDraft {
   };
 }
 
+export type BrandColors = { primary: string };
+
+type Rgb = [number, number, number];
+
+function hexToRgb(value: string): Rgb | null {
+  const hex = value.replace("#", "");
+  if (!/^[0-9a-f]{3}$|^[0-9a-f]{6}$/i.test(hex)) return null;
+  const full =
+    hex.length === 3
+      ? hex
+          .split("")
+          .map((part) => part + part)
+          .join("")
+      : hex;
+  return [
+    parseInt(full.slice(0, 2), 16),
+    parseInt(full.slice(2, 4), 16),
+    parseInt(full.slice(4, 6), 16),
+  ];
+}
+
+function rgbToHex([r, g, b]: Rgb): string {
+  const part = (value: number) => Math.max(0, Math.min(255, Math.round(value))).toString(16).padStart(2, "0");
+  return `#${part(r)}${part(g)}${part(b)}`;
+}
+
+/** WCAG relative luminance, 0 (black) to 1 (white). */
+function luminance([r, g, b]: Rgb): number {
+  const channel = (value: number) => {
+    const scaled = value / 255;
+    return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+  };
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+function saturation([r, g, b]: Rgb): number {
+  const max = Math.max(r, g, b) / 255;
+  const min = Math.min(r, g, b) / 255;
+  if (max === 0) return 0;
+  return (max - min) / max;
+}
+
+function mix(from: Rgb, to: Rgb, amount: number): Rgb {
+  return [
+    from[0] + (to[0] - from[0]) * amount,
+    from[1] + (to[1] - from[1]) * amount,
+    from[2] + (to[2] - from[2]) * amount,
+  ];
+}
+
+/**
+ * Reads the colours a site actually uses. Grey text at #333 and white page
+ * backgrounds are ignored, so the pick is the brand colour, not the template.
+ */
+export function extractPalette(sources: string[]): BrandColors | null {
+  const counts = new Map<string, number>();
+  for (const source of sources) {
+    for (const match of source.matchAll(/#([0-9a-f]{6}|[0-9a-f]{3})\b/gi)) {
+      const hex = `#${match[1].toLowerCase()}`;
+      counts.set(hex, (counts.get(hex) ?? 0) + 1);
+    }
+    for (const match of source.matchAll(/rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/gi)) {
+      const rgb: Rgb = [Number(match[1]), Number(match[2]), Number(match[3])];
+      if (rgb.some((value) => value > 255)) continue;
+      const hex = rgbToHex(rgb);
+      counts.set(hex, (counts.get(hex) ?? 0) + 1);
+    }
+  }
+
+  let best: { hex: string; rgb: Rgb; score: number } | null = null;
+  for (const [hex, count] of counts) {
+    const rgb = hexToRgb(hex);
+    if (!rgb) continue;
+    const lum = luminance(rgb);
+    const sat = saturation(rgb);
+    if (lum > 0.9 || lum < 0.04) continue;
+    if (sat < 0.14) continue;
+    const score = count * (0.5 + sat);
+    if (!best || score > best.score) best = { hex, rgb, score };
+  }
+  if (!best) return null;
+
+  // The card and the video sit on a near-black background, so a very dark brand
+  // colour is lifted until it is visible, and text on top picks its contrast pair.
+  const visible = luminance(best.rgb) < 0.22 ? mix(best.rgb, [255, 255, 255], 0.55) : best.rgb;
+  return { primary: rgbToHex(visible) };
+}
+
+const MAX_STYLESHEETS = 2;
+
+/** Same-origin stylesheets only, capped in size and time. Failures are skipped. */
+async function stylesheetTexts(html: string, origin: URL): Promise<string[]> {
+  const hrefs: string[] = [];
+  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+    const tag = match[0];
+    if (!/rel=["'][^"']*stylesheet/i.test(tag)) continue;
+    const href = tag.match(/href=["']([^"']+)["']/i)?.[1];
+    if (!href) continue;
+    try {
+      const url = new URL(href, origin);
+      if (url.origin !== origin.origin) continue;
+      if (!/\.css(\?|$)/i.test(url.pathname + url.search)) continue;
+      hrefs.push(url.toString());
+    } catch {
+      // Skip a broken href.
+    }
+    if (hrefs.length >= MAX_STYLESHEETS) break;
+  }
+
+  const texts = await Promise.all(hrefs.map((href) => fetchStylesheet(href, origin)));
+  return texts.filter((text) => text.length > 0);
+}
+
+/** Same guard as a page fetch: no private target, no unchecked redirect hop. */
+async function fetchStylesheet(href: string, origin: URL): Promise<string> {
+  let current: URL;
+  try {
+    current = new URL(href);
+  } catch {
+    return "";
+  }
+  for (let hop = 0; hop < 3; hop += 1) {
+    if (current.origin !== origin.origin) return "";
+    if (isPrivateHost(current.hostname) || !(await resolvesToPublicAddress(current.hostname))) {
+      return "";
+    }
+    try {
+      const response = await fetch(current.toString(), {
+        redirect: "manual",
+        headers: { Accept: "text/css" },
+        signal: AbortSignal.timeout(6_000),
+      });
+      if (response.status >= 300 && response.status < 400) {
+        const location = response.headers.get("location");
+        if (!location) return "";
+        current = new URL(location, current);
+        continue;
+      }
+      if (!response.ok) return "";
+      return await readCapped(response, 250_000);
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
 export async function analyzeBrand(
   accountId: string,
   actor: string,
@@ -395,11 +639,19 @@ export async function analyzeBrand(
   if (!home.ok) return { ok: false, error: home.error };
 
   const pages: FetchedPage[] = [home.page];
-  const extra = discoverLinks(home.html, start);
+  // Redirects are followed, so stylesheet URLs must resolve against the final page.
+  const finalUrl = new URL(home.page.url);
+  const colors = extractPalette([home.html, ...(await stylesheetTexts(home.html, finalUrl))]);
+  // llms.txt first: it states the product facts in plain words, without a browser.
+  const llms = await fetchLlms(finalUrl);
+  if (llms) pages.push(llms);
+  const linked = discoverLinks(home.html, finalUrl);
+  const extra = linked.length > 0 ? linked : await sitemapLinks(finalUrl);
   const extras = await Promise.all(extra.map((url) => fetchPage(url)));
   for (const result of extras) {
     if (result.ok && pages.length < MAX_PAGES) pages.push(result.page);
   }
+  const shellOnly = pages.every((page) => page.shell);
 
   const hostname = start.hostname.replace(/^www\./, "");
   const corpus = [
@@ -447,7 +699,8 @@ export async function analyzeBrand(
     typeof data.readingLevel === "string" && data.readingLevel.trim()
       ? data.readingLevel.trim().slice(0, 80)
       : fallback.readingLevel;
-  const provider = reply.ok ? reply.provider : `local${reply.reason ? ` · ${reply.reason}` : ""}`;
+  const baseProvider = reply.ok ? reply.provider : `local${reply.reason ? ` · ${reply.reason}` : ""}`;
+  const provider = shellOnly ? `${baseProvider} · page meta tags` : baseProvider;
 
   if (oneLiner.trim().length < 12) {
     return {
@@ -471,8 +724,8 @@ export async function analyzeBrand(
   execute(
     `INSERT INTO brand_profiles
       (account_id, website, name, one_liner, audience, pillars_json, keywords_json, offers_json,
-       pages_json, provider, analyzed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       pages_json, provider, analyzed_at, colors_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(account_id) DO UPDATE SET
        website = excluded.website,
        name = excluded.name,
@@ -483,7 +736,8 @@ export async function analyzeBrand(
        offers_json = excluded.offers_json,
        pages_json = excluded.pages_json,
        provider = excluded.provider,
-       analyzed_at = excluded.analyzed_at`,
+       analyzed_at = excluded.analyzed_at,
+       colors_json = COALESCE(excluded.colors_json, brand_profiles.colors_json)`,
     [
       accountId,
       start.origin,
@@ -496,6 +750,7 @@ export async function analyzeBrand(
       JSON.stringify(pageUrls),
       provider,
       now,
+      colors ? JSON.stringify(colors) : null,
     ],
   );
 
@@ -537,11 +792,87 @@ export async function analyzeBrand(
 
   logAudit(accountId, null, `Analysed ${hostname} for brand voice`, actor, "auto", null);
 
+  const shellNote = shellOnly
+    ? " The site draws its text in the browser, so only its meta tags and llms.txt were read."
+    : "";
   return {
     ok: true,
     message: `Read ${pages.length} page${pages.length === 1 ? "" : "s"} on ${hostname} · voice and audience saved${
       pillars.length > 0 ? `, plus ${pillars.length} content pillar${pillars.length === 1 ? "" : "s"}` : ""
-    }`,
+    }.${shellNote}`,
+  };
+}
+
+/** A human can override the colour the site gave us, or clear it. */
+export function setBrandColor(accountId: string, actor: string, raw: string): BrandResult {
+  const exists = one<{ account_id: string }>("SELECT account_id FROM brand_profiles WHERE account_id = ?", [
+    accountId,
+  ]);
+  if (!exists) return { ok: false, error: "Analyse a website before setting a colour." };
+
+  const value = raw.trim();
+  if (!value) {
+    execute("UPDATE brand_profiles SET colors_json = NULL WHERE account_id = ?", [accountId]);
+    logAudit(accountId, null, "Cleared the brand colour", actor, "updated", null);
+    return { ok: true, message: "Brand colour cleared. Cards and video use the workspace accent." };
+  }
+
+  if (!/^#?[0-9a-f]{6}$/i.test(value)) {
+    return { ok: false, error: "Use a 6-digit colour, for example #1f6feb." };
+  }
+  const primary = (value.startsWith("#") ? value : `#${value}`).toLowerCase();
+  execute("UPDATE brand_profiles SET colors_json = ? WHERE account_id = ?", [
+    JSON.stringify({ primary }),
+    accountId,
+  ]);
+  logAudit(accountId, null, `Set the brand colour to ${primary}`, actor, "updated", null);
+  return { ok: true, message: `Brand colour set to ${primary}.` };
+}
+
+/** Languages a post can be written in. An empty string means English. */
+export const POST_LANGUAGES = [
+  "English",
+  "Spanish",
+  "French",
+  "German",
+  "Portuguese",
+  "Italian",
+  "Dutch",
+  "Hindi",
+  "Arabic",
+  "Japanese",
+  "Korean",
+  "Chinese (Simplified)",
+  "Indonesian",
+  "Turkish",
+  "Polish",
+  "Swedish",
+] as const;
+
+/** The language a post is written in. Stored as a name, so a prompt can use it as written. */
+export function setBrandLanguage(accountId: string, actor: string, raw: string): BrandResult {
+  const exists = one<{ account_id: string }>("SELECT account_id FROM brand_profiles WHERE account_id = ?", [
+    accountId,
+  ]);
+  if (!exists) return { ok: false, error: "Analyse your website first." };
+
+  const value = raw.trim();
+  if (value && !POST_LANGUAGES.includes(value as (typeof POST_LANGUAGES)[number])) {
+    return { ok: false, error: "Pick a language from the list." };
+  }
+  const stored = value === "English" ? "" : value;
+  execute("UPDATE brand_profiles SET language = ? WHERE account_id = ?", [stored, accountId]);
+  logAudit(
+    accountId,
+    null,
+    stored ? `Post language set to ${stored}` : "Post language set to English",
+    actor,
+    "updated",
+    null,
+  );
+  return {
+    ok: true,
+    message: stored ? `New posts are written in ${stored}.` : "New posts are written in English.",
   };
 }
 
@@ -560,10 +891,12 @@ export function getBrand(accountId: string): BrandProfile | null {
     pages_json: string;
     provider: string;
     analyzed_at: string;
+    colors_json: string | null;
+    language: string | null;
   }>(
     `SELECT b.account_id, b.website, b.name, b.one_liner, b.audience, b.pillars_json,
             b.keywords_json, b.offers_json, v.tones_json, v.reading_level, b.pages_json,
-            b.provider, b.analyzed_at
+            b.provider, b.analyzed_at, b.colors_json, b.language
      FROM brand_profiles b
      LEFT JOIN voice_profiles v ON v.account_id = b.account_id
      WHERE b.account_id = ?`,
@@ -600,6 +933,8 @@ export function getBrand(accountId: string): BrandProfile | null {
     pages: parse<string[]>(row.pages_json, []),
     provider: row.provider,
     analyzedAt: row.analyzed_at,
+    language: row.language ?? "",
+    colors: row.colors_json ? parse<BrandProfileShape["colors"]>(row.colors_json, undefined) : undefined,
   };
 }
 
@@ -612,6 +947,7 @@ export function brandBrief(brand: BrandProfile | null): string {
     brand.audience ? `Audience: ${brand.audience}` : "",
     brand.pillars.length > 0 ? `Content pillars: ${brand.pillars.join(", ")}` : "",
     brand.offers.length > 0 ? `Offers and proof: ${brand.offers.join(" · ")}` : "",
+    brand.language ? `Write every social post in ${brand.language}.` : "",
   ]
     .filter(Boolean)
     .join("\n");

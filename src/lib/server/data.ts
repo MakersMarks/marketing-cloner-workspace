@@ -1,5 +1,5 @@
 import { all, one } from "./db";
-import type { SessionUser } from "./auth";
+import { singleUserMode, type SessionUser } from "./auth";
 import { money, relativeTime } from "@/lib/format";
 import type {
   AgentTask,
@@ -28,13 +28,28 @@ import type {
   VoiceProfile,
   Workspace,
 } from "@/lib/types";
-import { PLATFORM_CHANNELS } from "./social";
+import { PLATFORM_CHANNELS, connectionReady, latestHooks } from "./social";
+import { radarHits, watchTerms } from "./radar";
+import { savedWebhook } from "./integrations";
 import { getBrand } from "./brand";
 import { ensureAutopilot, slotsFor } from "./autopilot";
 import { latestResearch, researchFeeds } from "./research";
 import { videoBinaryAvailable } from "./video";
 
 const DAY = 24 * 60 * 60 * 1000;
+
+/** Card file names are stored as JSON on the post; the UI needs a URL for each one. */
+function cardUrlList(value: string | null, version: string): string[] {
+  try {
+    const parsed = JSON.parse(value ?? "[]") as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((name): name is string => typeof name === "string")
+      .map((name) => `/api/social/card/${name}?v=${encodeURIComponent(version)}`);
+  } catch {
+    return [];
+  }
+}
 
 type WorkspaceRow = {
   id: string;
@@ -538,10 +553,13 @@ export function getBootstrap(user: SessionUser): Bootstrap {
     sentAt: relativeTime(row.sent_at ?? row.created_at, now),
   }));
 
-  const account = one<{ name: string }>("SELECT name FROM accounts WHERE id = ?", [accountId]);
+  const account = one<{ name: string; is_sample: number }>(
+    "SELECT name, is_sample FROM accounts WHERE id = ?",
+    [accountId],
+  );
 
   const groqConfigured = Boolean(process.env.GROQ_API_KEY);
-  const openAiConfigured = Boolean(process.env.AI_API_KEY);
+  const openAiConfigured = Boolean(process.env.AI_API_KEY) && process.env.AI_PROVIDER === "openai";
   const aiConfigured = groqConfigured || openAiConfigured;
   const aiProvider = groqConfigured
     ? `groq · ${process.env.AI_MODEL || "openai/gpt-oss-120b"}`
@@ -556,18 +574,40 @@ export function getBootstrap(user: SessionUser): Bootstrap {
     platform: string;
     handle: string;
     status: string;
+    expires_at: string | null;
+    external_id: string;
+    access_token: string;
+    refresh_token: string;
+    client_id: string;
+    client_secret: string;
   }>(
-    "SELECT platform, handle, status FROM social_accounts WHERE account_id = ?",
+    `SELECT platform, handle, status, expires_at, external_id, access_token, refresh_token,
+            client_id, client_secret
+     FROM social_accounts WHERE account_id = ?`,
     [accountId],
   );
   const socialByPlatform = new Map(socialAccountRows.map((row) => [row.platform, row]));
+  const daysLeft = (expiry: string | null | undefined): number | undefined => {
+    if (!expiry) return undefined;
+    const left = Date.parse(expiry) - Date.now();
+    return Number.isNaN(left) ? undefined : Math.floor(left / (24 * 60 * 60 * 1000));
+  };
   const channels: SocialChannel[] = PLATFORM_CHANNELS.map((channel) => ({
     platform: channel.platform,
     label: channel.label,
+    short: channel.short,
     limit: channel.limit,
     note: channel.note,
-    connected: Boolean(socialByPlatform.get(channel.platform)?.status === "connected"),
-    handle: socialByPlatform.get(channel.platform)?.handle,
+    video: channel.video,
+    docs: channel.docs,
+    setup: channel.setup,
+    fields: channel.fields,
+    // A row that is missing a field publishing needs must not show as connected.
+    connected:
+      socialByPlatform.get(channel.platform)?.status === "connected" &&
+      connectionReady(socialByPlatform.get(channel.platform)),
+    handle: socialByPlatform.get(channel.platform)?.handle || undefined,
+    expiresIn: daysLeft(socialByPlatform.get(channel.platform)?.expires_at),
   }));
 
   const socialPostRows = all<{
@@ -581,12 +621,13 @@ export function getBootstrap(user: SessionUser): Bootstrap {
     external_url: string | null;
     media_path: string | null;
     card_path: string | null;
+    cards_json: string | null;
     error: string | null;
     created_at: string;
     updated_at: string;
   }>(
     `SELECT id, workspace_id, platform, body, status, scheduled_at, posted_at, external_url,
-            media_path, card_path, error, created_at, updated_at
+            media_path, card_path, cards_json, error, created_at, updated_at
      FROM social_posts WHERE account_id = ? ORDER BY created_at DESC LIMIT 24`,
     [accountId],
   );
@@ -602,6 +643,7 @@ export function getBootstrap(user: SessionUser): Bootstrap {
       cardUrl: row.card_path
         ? `/api/social/card/${row.card_path}?v=${encodeURIComponent(row.updated_at)}`
         : undefined,
+      cardUrls: cardUrlList(row.cards_json, row.updated_at),
       scheduledAt: row.scheduled_at ?? undefined,
       postedAt: row.posted_at ?? undefined,
       externalUrl: row.external_url ?? undefined,
@@ -621,12 +663,13 @@ export function getBootstrap(user: SessionUser): Bootstrap {
     external_url: string | null;
     media_path: string | null;
     card_path: string | null;
+    cards_json: string | null;
     error: string | null;
     created_at: string;
     updated_at: string;
   }>(
     `SELECT id, workspace_id, platform, body, status, scheduled_at, posted_at, external_url,
-            media_path, card_path, error, created_at, updated_at
+            media_path, card_path, cards_json, error, created_at, updated_at
      FROM social_posts
      WHERE account_id = ? AND status IN ('scheduled', 'pending_review')
      ORDER BY scheduled_at ASC`,
@@ -643,6 +686,7 @@ export function getBootstrap(user: SessionUser): Bootstrap {
       cardUrl: row.card_path
         ? `/api/social/card/${row.card_path}?v=${encodeURIComponent(row.updated_at)}`
         : undefined,
+      cardUrls: cardUrlList(row.cards_json, row.updated_at),
       scheduledAt: row.scheduled_at ?? undefined,
       postedAt: row.posted_at ?? undefined,
       externalUrl: row.external_url ?? undefined,
@@ -665,6 +709,8 @@ export function getBootstrap(user: SessionUser): Bootstrap {
         pages: storedBrand.pages,
         provider: storedBrand.provider,
         analyzedAt: relativeTime(storedBrand.analyzedAt, now),
+        language: storedBrand.language,
+        colors: storedBrand.colors,
       }
     : null;
 
@@ -674,6 +720,7 @@ export function getBootstrap(user: SessionUser): Bootstrap {
       enabled: Boolean(autopilotRow.enabled),
       postsPerWeek: autopilotRow.posts_per_week,
       requireApproval: Boolean(autopilotRow.require_approval),
+      autoVideo: Boolean(autopilotRow.auto_video),
       workspaceId: autopilotRow.workspace_id ?? undefined,
       lastRunAt: autopilotRow.last_run_at ? relativeTime(autopilotRow.last_run_at, now) : undefined,
       lastResult: autopilotRow.last_result ?? undefined,
@@ -701,12 +748,43 @@ export function getBootstrap(user: SessionUser): Bootstrap {
       score: row.score,
       createdAt: relativeTime(row.created_at, now),
     })),
+    radar: {
+      terms: watchTerms(accountId).map((row) => ({
+        id: row.id,
+        term: row.term,
+        kind: (["brand", "competitor", "topic"].includes(row.kind) ? row.kind : "topic") as
+          | "brand"
+          | "competitor"
+          | "topic",
+      })),
+      hits: radarHits(accountId, 40).map((row) => ({
+        id: row.id,
+        term: row.term,
+        source: row.source,
+        title: row.title,
+        url: row.url,
+        author: row.author,
+        summary: row.summary,
+        score: row.score,
+        publishedAt: row.published_at ? relativeTime(row.published_at, now) : undefined,
+        createdAt: relativeTime(row.created_at, now),
+      })),
+    },
+    hooks: latestHooks(accountId).map((row) => ({
+      id: row.id,
+      researchId: row.research_id,
+      hook: row.hook,
+      score: row.score,
+    })),
+    webhookUrl: savedWebhook(accountId),
     videoEnabled: videoBinaryAvailable(),
     feeds: researchFeeds(),
   };
 
   return {
     user: { id: user.id, name: user.name, email: user.email },
+    singleUser: singleUserMode(),
+    sampleData: Boolean(account?.is_sample),
     account: { id: accountId, name: account?.name ?? "Workspace" },
     workspaces,
     contacts,

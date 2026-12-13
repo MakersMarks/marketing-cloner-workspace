@@ -5,7 +5,7 @@ import { cardFile } from "@/lib/server/graphics";
 
 export const dynamic = "force-dynamic";
 
-const NAME = /^[a-zA-Z0-9_]+\.svg$/;
+const NAME = /^[a-zA-Z0-9_-]+\.(png|svg)$/;
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   const user = await getCurrentUser();
@@ -14,29 +14,46 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const { id } = await context.params;
   if (!NAME.test(id)) return new Response("Not found.", { status: 404 });
 
-  const owned = one<{ id: string }>(
-    "SELECT id FROM social_posts WHERE account_id = ? AND card_path = ? LIMIT 1",
-    [user.accountId, id],
+  // Card files are named <postId>-<n>.png. The post must belong to this account and list the file.
+  const postId = id.replace(/\.(png|svg)$/, "").replace(/-\d+$/, "");
+  const post = one<{ card_path: string | null; cards_json: string | null }>(
+    "SELECT card_path, cards_json FROM social_posts WHERE id = ? AND account_id = ?",
+    [postId, user.accountId],
   );
-  if (!owned) return new Response("Not found.", { status: 404 });
+  if (!post) return new Response("Not found.", { status: 404 });
 
-  let svg: string;
+  const base = id.replace(/\.(png|svg)$/, "");
+  let listed: string[] = [];
   try {
-    svg = readFileSync(cardFile(id.replace(/\.svg$/, "")), "utf8");
+    const parsed = JSON.parse(post.cards_json ?? "[]") as unknown;
+    if (Array.isArray(parsed)) {
+      listed = parsed.filter((name): name is string => typeof name === "string");
+    }
+  } catch {
+    listed = [];
+  }
+  // cards_json stores the full file name, extension included.
+  if (!listed.includes(id) && post.card_path !== id) {
+    return new Response("Not found.", { status: 404 });
+  }
+
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(cardFile(id));
   } catch {
     return new Response("Not found.", { status: 404 });
   }
 
-  const download = new URL(request.url).searchParams.has("download");
+  const png = id.endsWith(".png");
   const headers: Record<string, string> = {
-    "Content-Type": "image/svg+xml; charset=utf-8",
+    "Content-Type": png ? "image/png" : "image/svg+xml; charset=utf-8",
     "Cache-Control": "private, max-age=0, must-revalidate",
     "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
     "X-Content-Type-Options": "nosniff",
   };
-  if (download) {
-    headers["Content-Disposition"] = `attachment; filename="${id.replace(/\.svg$/, "")}-card.svg"`;
+  if (new URL(request.url).searchParams.has("download")) {
+    headers["Content-Disposition"] = `attachment; filename="${base}${png ? ".png" : ".svg"}"`;
   }
 
-  return new Response(svg, { headers });
+  return new Response(new Uint8Array(bytes), { headers });
 }

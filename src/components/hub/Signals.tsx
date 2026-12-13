@@ -88,7 +88,9 @@ export function Signals({ data, appFilter, focusLeadId, mutate, onOpenTab }: Pro
         <span className={missingEnrichment > 0 ? "text-amber-200/90" : ""}>
           {missingEnrichment} need enrichment
         </span>
-        <span>{data.workspaces.length} workspaces merged</span>
+        <span>
+          {data.workspaces.length} {data.workspaces.length === 1 ? "workspace" : "workspaces"} merged
+        </span>
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">

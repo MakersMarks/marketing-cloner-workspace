@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Check,
   Clock,
-  CreditCard,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -90,11 +89,10 @@ export function Overview({
   const pendingReviews = data.reviews.filter((review) => review.status === "pending").slice(0, 3);
   const scopeLabel =
     appFilter === "all"
-      ? "all three workspaces"
+      ? data.workspaces.length === 1
+        ? (data.workspaces[0]?.name ?? "this workspace")
+        : `all ${data.workspaces.length} workspaces`
       : (data.workspaces.find((workspace) => workspace.id === appFilter)?.name ?? "this workspace");
-  const creditPct = Math.round(
-    (data.analytics.creditsUsed / Math.max(1, data.analytics.creditsCap)) * 100,
-  );
   const warnDrafts = data.studio.drafts.filter((draft) =>
     draft.checks.some((check) => check.state === "warn"),
   ).length;
@@ -167,12 +165,6 @@ export function Overview({
           note={`${pendingReviews.length} shown in the inbox`}
           values={data.analytics.series.reviews}
         />
-        <StatCard
-          label="Credits used"
-          value={`${creditPct}%`}
-          note={`${data.analytics.creditsUsed.toLocaleString()} of ${data.analytics.creditsCap.toLocaleString()} · resets in ${data.analytics.resetInDays} days`}
-          values={data.analytics.series.credits}
-        />
       </div>
 
       <div className="grid gap-4 xl:grid-cols-[1.35fr_1fr]">
@@ -181,7 +173,7 @@ export function Overview({
             <div>
               <h2 className="text-sm font-semibold text-white">Agent queue</h2>
               <p className="text-[11px] text-[#7d968b]">
-                Tasks run server-side, spend credits and write an audit entry.
+                Tasks run server-side and write an audit entry.
               </p>
             </div>
             <span className="font-mono text-[9px] uppercase tracking-wider text-[#5f7a6d]">
@@ -202,11 +194,6 @@ export function Overview({
                   <p className="mt-0.5 max-w-lg text-[11px] leading-4 text-[#8fa79c]">{task.detail}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[10px] uppercase tracking-wider text-[#5f7a6d]">
                     <span>{task.agent}</span>
-                    <span aria-hidden>·</span>
-                    <span className="inline-flex items-center gap-1 text-[#8fa79c]">
-                      <CreditCard className="h-3 w-3" />
-                      {task.credits} credits
-                    </span>
                     {task.review ? (
                       <span className="inline-flex items-center gap-1 rounded bg-amber-400/10 px-1.5 py-0.5 text-amber-200">
                         <ShieldCheck className="h-2.5 w-2.5" />
@@ -274,7 +261,8 @@ export function Overview({
               );
             })}
             <p className="border-t border-white/[0.06] pt-3 text-[11px] leading-4 text-[#7d968b]">
-              {data.workspaces.map((workspace) => workspace.name).join(", ")} share this pipeline.
+              {data.workspaces.map((workspace) => workspace.name).join(", ")}{" "}
+              {data.workspaces.length === 1 ? "uses" : "share"} this pipeline.
               Contacts keep one record when they appear in more than one app.
             </p>
           </div>
@@ -399,8 +387,8 @@ export function Overview({
           <div>
             <p className="text-sm font-medium text-emerald-100">Guardrails are enforced server-side.</p>
             <p className="max-w-2xl text-[11px] leading-4 text-[#8fa79c]">
-              Agents pause at {data.guardrails.threshold}% of the credit budget. {warnDrafts} drafts
-              have an open claim or phrasing check. Every send and approval lands in the audit trail.
+              {warnDrafts} drafts have an open claim or phrasing check. Every send and approval lands
+              in the audit trail.
             </p>
           </div>
         </div>

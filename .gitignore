@@ -54,3 +54,18 @@ temp/
 # Generated social media renders
 public/social/*.mp4
 public/social/*.ass
+
+# Local deploy artifacts (never part of the source)
+work/
+live-db/
+live-now/
+server.js
+run.log
+shots/
+panel*.png
+*.db
+*.db-wal
+*.db-shm
+*.tar.gz
+*.tar.gz.gz
+.enzonic-*

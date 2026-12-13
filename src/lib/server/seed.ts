@@ -2,7 +2,6 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   AGENT_TASKS,
   APPS,
-  APP_SPEND,
   AUDIT_LOG,
   JOURNEYS,
   LEADS,
@@ -120,7 +119,7 @@ export function seedIfEmpty(db: DatabaseSync) {
   const accountId = "acc_demo";
   const userId = "usr_demo";
   const now = new Date().toISOString();
-  run(db, "INSERT INTO accounts (id, name, created_at) VALUES (?, ?, ?)", [
+  run(db, "INSERT INTO accounts (id, name, created_at, is_sample) VALUES (?, ?, ?, 1)", [
     accountId,
     "Marketing AI demo",
     now,
@@ -574,24 +573,8 @@ export function seedAccount(
     );
   });
 
-  APP_SPEND.forEach((entry) => {
-    const workspaceId = workspaceMap.get(entry.app);
-    if (!workspaceId) return;
-    const first = Math.floor(entry.used * 0.62);
-    const second = entry.used - first;
-    run(
-      db,
-      `INSERT INTO usage_ledger (id, account_id, workspace_id, credits, kind, note, created_at)
-       VALUES (?, ?, ?, ?, 'draft', 'Studio generation', ?)`,
-      [newId("use"), accountId, workspaceId, first, iso(DAY * 3)],
-    );
-    run(
-      db,
-      `INSERT INTO usage_ledger (id, account_id, workspace_id, credits, kind, note, created_at)
-       VALUES (?, ?, ?, ?, 'agent', 'Agent run', ?)`,
-      [newId("use"), accountId, workspaceId, second, iso(DAY)],
-    );
-  });
+  // Usage is never seeded. Every credit row in usage_ledger comes from a real action, so the
+  // counters and the chart show what actually ran.
 
   if (!options.demo) {
     run(
